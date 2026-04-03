@@ -19,6 +19,33 @@ interface RuntimeStopState {
 	location?: RuntimeStopLocation;
 }
 
+interface ScopeVariable {
+	name: string;
+	value: string;
+	variablesReference?: number;
+}
+
+interface InspectVariableRef {
+	name: string;
+	ref: number;
+}
+
+interface RuntimeInspectSnapshot {
+	pauseReason?: string;
+	pauseMessage?: string;
+	frame: Record<string, string>;
+	context: Record<string, string>;
+	variables: InspectVariableRef[];
+	variablesCount?: number;
+	variablesTruncated?: number;
+	settings: InspectVariableRef[];
+	settingsCount?: number;
+	settingsTruncated?: number;
+	events: string[];
+	eventsCount?: number;
+	eventsTruncated?: number;
+}
+
 interface ProtocolRequest {
 	seq: number;
 	type: "request";
@@ -54,7 +81,7 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	private readonly outputEmitter = new vscode.EventEmitter<any>();
 	private readonly disposeEmitter = new vscode.EventEmitter<void>();
 	private readonly sourceBreakpointsByPath = new Map<string, DebugSourceBreakpoint[]>();
-	private readonly variableScopes = new Map<number, Record<string, string>>();
+	private readonly variableScopes = new Map<number, ScopeVariable[]>();
 
 	private sequence = 1;
 	private breakpointId = 1;
@@ -65,6 +92,10 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	private stderrRemainder = "";
 	private terminated = false;
 	private stopState: RuntimeStopState | undefined;
+	private inspectSnapshot: RuntimeInspectSnapshot | undefined;
+	private inspectCapture: RuntimeInspectSnapshot | undefined;
+	private inspectRequestInFlight = false;
+	private inspectSupported = true;
 
 	constructor(private readonly session: vscode.DebugSession) {}
 
@@ -180,10 +211,12 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			| {
 					source?: { path?: string };
 					breakpoints?: Array<{ line?: number; column?: number }>;
+					lines?: number[];
 			  }
 			| undefined) ?? { breakpoints: [] };
 		const sourcePath = args.source?.path;
 		const incoming = args.breakpoints ?? [];
+		const legacyLines = args.lines ?? [];
 		const result: Array<{
 			id: number;
 			verified: boolean;
@@ -192,27 +225,44 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		}> = [];
 
 		if (typeof sourcePath === "string" && sourcePath.trim() !== "") {
+			const normalizedSourcePath = this.normalizeSourcePath(sourcePath);
 			const normalized: DebugSourceBreakpoint[] = [];
-			for (const bp of incoming) {
-				const line = this.normalizePositiveInteger(bp.line);
-				if (line === undefined) {
-					continue;
+			if (incoming.length > 0) {
+				for (const bp of incoming) {
+					const line = this.normalizePositiveInteger(bp.line);
+					if (line === undefined) {
+						continue;
+					}
+						normalized.push({
+							path: normalizedSourcePath,
+							line,
+							enabled: true,
+						});
+					result.push({
+						id: this.breakpointId++,
+						verified: true,
+						line,
+					});
 				}
-				const column = this.normalizePositiveInteger(bp.column);
-				normalized.push({
-					path: sourcePath,
-					line,
-					column,
-					enabled: true,
-				});
-				result.push({
-					id: this.breakpointId++,
-					verified: true,
-					line,
-					column,
-				});
+			} else {
+				for (const lineValue of legacyLines) {
+					const line = this.normalizePositiveInteger(lineValue);
+					if (line === undefined) {
+						continue;
+					}
+						normalized.push({
+							path: normalizedSourcePath,
+							line,
+							enabled: true,
+						});
+					result.push({
+						id: this.breakpointId++,
+						verified: true,
+						line,
+					});
+				}
 			}
-			this.sourceBreakpointsByPath.set(sourcePath, normalized);
+				this.sourceBreakpointsByPath.set(normalizedSourcePath, normalized);
 		}
 
 		this.sendResponse(request, { breakpoints: result });
@@ -249,21 +299,86 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	}
 
 	private handleScopes(request: ProtocolRequest): void {
-		const scopeRef = this.createScopeVariables({
+		if (this.stopState !== undefined && this.inspectSnapshot === undefined) {
+			this.requestInspectSnapshot();
+		}
+
+		const scopes: Array<{
+			name: string;
+			variablesReference: number;
+			expensive: boolean;
+		}> = [];
+
+		const runtimeScopeRef = this.createScopeVariablesFromRecord({
 			pauseReason: this.stopState?.reason ?? "running",
 			pauseMessage: this.stopState?.message ?? "",
 			program: this.launchConfig?.program ?? "",
 			file: this.launchConfig?.file ?? "",
+			inspect:
+				this.inspectSnapshot !== undefined
+					? "ready"
+					: this.inspectSupported
+						? "pending"
+						: "unsupported",
 		});
-		this.sendResponse(request, {
-			scopes: [
-				{
-					name: "Runtime",
-					variablesReference: scopeRef,
+		scopes.push({
+			name: "Runtime",
+			variablesReference: runtimeScopeRef,
+			expensive: false,
+		});
+
+		const inspect = this.inspectSnapshot;
+		if (inspect !== undefined) {
+			if (Object.keys(inspect.frame).length > 0) {
+				scopes.push({
+					name: "Frame",
+					variablesReference: this.createScopeVariablesFromRecord(inspect.frame),
 					expensive: false,
-				},
-			],
-		});
+				});
+			}
+			if (Object.keys(inspect.context).length > 0) {
+				scopes.push({
+					name: "Context",
+					variablesReference: this.createScopeVariablesFromRecord(inspect.context),
+					expensive: false,
+				});
+			}
+			scopes.push({
+				name: "Variables",
+				variablesReference: this.createScopeVariables(
+					this.buildInspectListScopeEntries(
+						inspect.variables,
+						inspect.variablesCount,
+						inspect.variablesTruncated
+					)
+				),
+				expensive: false,
+			});
+			scopes.push({
+				name: "Settings",
+				variablesReference: this.createScopeVariables(
+					this.buildInspectListScopeEntries(
+						inspect.settings,
+						inspect.settingsCount,
+						inspect.settingsTruncated
+					)
+				),
+				expensive: false,
+			});
+			scopes.push({
+				name: "Events",
+				variablesReference: this.createScopeVariables(
+					this.buildInspectEventScopeEntries(
+						inspect.events,
+						inspect.eventsCount,
+						inspect.eventsTruncated
+					)
+				),
+				expensive: false,
+			});
+		}
+
+		this.sendResponse(request, { scopes });
 	}
 
 	private handleVariables(request: ProtocolRequest): void {
@@ -275,10 +390,10 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			return;
 		}
 		this.sendResponse(request, {
-			variables: Object.entries(vars).map(([name, value]) => ({
-				name,
-				value,
-				variablesReference: 0,
+			variables: vars.map((variable) => ({
+				name: variable.name,
+				value: variable.value,
+				variablesReference: variable.variablesReference ?? 0,
 			})),
 		});
 	}
@@ -290,6 +405,10 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		}
 
 		this.runtime.stdin.write("continue\n");
+		this.stopState = undefined;
+		this.inspectSnapshot = undefined;
+		this.inspectCapture = undefined;
+		this.inspectRequestInFlight = false;
 		this.sendResponse(request, {
 			allThreadsContinued: true,
 		});
@@ -312,6 +431,10 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		this.runtime = child;
 		this.terminated = false;
 		this.stopState = undefined;
+		this.inspectSnapshot = undefined;
+		this.inspectCapture = undefined;
+		this.inspectRequestInFlight = false;
+		this.inspectSupported = true;
 		this.stdoutRemainder = "";
 		this.stderrRemainder = "";
 
@@ -345,6 +468,9 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			this.runtime.kill();
 			this.runtime = undefined;
 		}
+		this.inspectSnapshot = undefined;
+		this.inspectCapture = undefined;
+		this.inspectRequestInFlight = false;
 	}
 
 	private handleRuntimeChunk(chunk: string, channel: "stdout" | "stderr"): void {
@@ -365,10 +491,20 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	}
 
 	private processRuntimeLine(line: string, channel: "stdout" | "stderr"): void {
+		if (this.tryProcessInspectLine(line)) {
+			return;
+		}
+
 		this.sendEvent("output", {
 			category: channel,
 			output: `${line}\n`,
 		});
+
+		const inspectUnsupportedMatch = line.match(/^Unknown debugger command:\s*inspect$/i);
+		if (inspectUnsupportedMatch !== null) {
+			this.inspectSupported = false;
+			this.inspectRequestInFlight = false;
+		}
 
 		const pauseMatch = line.match(/^Debugger paused:\s*(.+)$/i);
 		if (pauseMatch !== null) {
@@ -389,6 +525,9 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 				threadId: this.threadId,
 				allThreadsStopped: true,
 			});
+			this.inspectSnapshot = undefined;
+			this.inspectCapture = undefined;
+			this.requestInspectSnapshot();
 			return;
 		}
 
@@ -464,10 +603,238 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		return frame;
 	}
 
-	private createScopeVariables(values: Record<string, string>): number {
+	private createScopeVariables(values: ScopeVariable[]): number {
 		const reference = this.variableScopes.size + 1;
 		this.variableScopes.set(reference, values);
 		return reference;
+	}
+
+	private createScopeVariablesFromRecord(values: Record<string, string>): number {
+		const variables: ScopeVariable[] = [];
+		for (const [name, value] of Object.entries(values)) {
+			variables.push({
+				name,
+				value,
+				variablesReference: 0,
+			});
+		}
+		return this.createScopeVariables(variables);
+	}
+
+	private buildInspectListScopeEntries(
+		items: readonly InspectVariableRef[],
+		total?: number,
+		truncated?: number
+	): ScopeVariable[] {
+		const variables: ScopeVariable[] = [];
+		if (total !== undefined) {
+			variables.push({ name: "count", value: `${total}`, variablesReference: 0 });
+		}
+		if (truncated !== undefined && truncated > 0) {
+			variables.push({
+				name: "truncated",
+				value: `${truncated}`,
+				variablesReference: 0,
+			});
+		}
+		for (let i = 0; i < items.length; i += 1) {
+			const item = items[i];
+			const name = item.name.trim() === "" ? `<unnamed:${i}>` : item.name;
+			variables.push({
+				name,
+				value: `ref ${item.ref}`,
+				variablesReference: 0,
+			});
+		}
+		if (variables.length === 0) {
+			variables.push({ name: "<none>", value: "", variablesReference: 0 });
+		}
+		return variables;
+	}
+
+	private buildInspectEventScopeEntries(
+		events: readonly string[],
+		total?: number,
+		truncated?: number
+	): ScopeVariable[] {
+		const variables: ScopeVariable[] = [];
+		if (total !== undefined) {
+			variables.push({ name: "count", value: `${total}`, variablesReference: 0 });
+		}
+		if (truncated !== undefined && truncated > 0) {
+			variables.push({
+				name: "truncated",
+				value: `${truncated}`,
+				variablesReference: 0,
+			});
+		}
+		for (let i = 0; i < events.length; i += 1) {
+			variables.push({
+				name: `event[${i}]`,
+				value: events[i],
+				variablesReference: 0,
+			});
+		}
+		if (variables.length === 0) {
+			variables.push({ name: "<none>", value: "", variablesReference: 0 });
+		}
+		return variables;
+	}
+
+	private requestInspectSnapshot(): void {
+		if (!this.inspectSupported || this.inspectRequestInFlight) {
+			return;
+		}
+		if (this.runtime === undefined || !this.runtime.stdin.writable) {
+			return;
+		}
+		this.inspectRequestInFlight = true;
+		this.runtime.stdin.write("inspect\n");
+	}
+
+	private tryProcessInspectLine(line: string): boolean {
+		if (!line.startsWith("@inspect\t")) {
+			return false;
+		}
+
+		const parts = line.split("\t");
+		if (parts.length < 2) {
+			return true;
+		}
+
+		const section = parts[1];
+		if (section === "begin") {
+			this.inspectCapture = {
+				frame: {},
+				context: {},
+				variables: [],
+				settings: [],
+				events: [],
+			};
+			return true;
+		}
+
+		if (section === "end") {
+			if (this.inspectCapture !== undefined) {
+				this.inspectSnapshot = this.inspectCapture;
+				this.inspectCapture = undefined;
+			}
+			this.inspectRequestInFlight = false;
+			return true;
+		}
+
+		if (this.inspectCapture === undefined) {
+			return true;
+		}
+
+		switch (section) {
+			case "pause":
+				if (parts.length >= 4) {
+					const key = parts[2];
+					const value = this.joinInspectValue(parts, 3);
+					if (key === "reason") {
+						this.inspectCapture.pauseReason = value;
+					} else if (key === "message") {
+						this.inspectCapture.pauseMessage = value;
+					}
+				}
+				return true;
+			case "frame":
+				if (parts.length >= 4) {
+					this.inspectCapture.frame[parts[2]] = this.joinInspectValue(parts, 3);
+				}
+				return true;
+			case "context":
+				if (parts.length >= 4) {
+					this.inspectCapture.context[parts[2]] = this.joinInspectValue(parts, 3);
+				}
+				return true;
+			case "vars":
+				if (parts.length >= 4) {
+					const key = parts[2];
+					const parsed = this.parseNonNegativeInteger(this.joinInspectValue(parts, 3));
+					if (key === "count" && parsed !== undefined) {
+						this.inspectCapture.variablesCount = parsed;
+					} else if (key === "truncated" && parsed !== undefined) {
+						this.inspectCapture.variablesTruncated = parsed;
+					}
+				}
+				return true;
+			case "settings":
+				if (parts.length >= 4) {
+					const key = parts[2];
+					const parsed = this.parseNonNegativeInteger(this.joinInspectValue(parts, 3));
+					if (key === "count" && parsed !== undefined) {
+						this.inspectCapture.settingsCount = parsed;
+					} else if (key === "truncated" && parsed !== undefined) {
+						this.inspectCapture.settingsTruncated = parsed;
+					}
+				}
+				return true;
+			case "events":
+				if (parts.length >= 4) {
+					const key = parts[2];
+					const parsed = this.parseNonNegativeInteger(this.joinInspectValue(parts, 3));
+					if (key === "count" && parsed !== undefined) {
+						this.inspectCapture.eventsCount = parsed;
+					} else if (key === "truncated" && parsed !== undefined) {
+						this.inspectCapture.eventsTruncated = parsed;
+					}
+				}
+				return true;
+			case "var":
+				if (parts.length >= 4) {
+					const ref = this.parseInteger(parts[3]);
+					if (ref !== undefined) {
+						this.inspectCapture.variables.push({
+							name: parts[2],
+							ref,
+						});
+					}
+				}
+				return true;
+			case "setting":
+				if (parts.length >= 4) {
+					const ref = this.parseInteger(parts[3]);
+					if (ref !== undefined) {
+						this.inspectCapture.settings.push({
+							name: parts[2],
+							ref,
+						});
+					}
+				}
+				return true;
+			case "event":
+				if (parts.length >= 3) {
+					this.inspectCapture.events.push(this.joinInspectValue(parts, 2));
+				}
+				return true;
+		}
+
+		return true;
+	}
+
+	private joinInspectValue(parts: string[], startIndex: number): string {
+		if (startIndex >= parts.length) {
+			return "";
+		}
+		return parts.slice(startIndex).join("\t");
+	}
+
+	private parseInteger(value: string): number | undefined {
+		const parsed = Number.parseInt(value, 10);
+		if (!Number.isInteger(parsed)) {
+			return undefined;
+		}
+		return parsed;
+	}
+
+	private parseNonNegativeInteger(value: string): number | undefined {
+		const parsed = this.parseInteger(value);
+		if (parsed === undefined || parsed < 0) {
+			return undefined;
+		}
+		return parsed;
 	}
 
 	private sendResponse(
@@ -528,6 +895,18 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			return undefined;
 		}
 		return value;
+	}
+
+	private normalizeSourcePath(value: string): string {
+		const trimmed = value.trim();
+		if (trimmed.toLowerCase().startsWith("file://")) {
+			try {
+				return vscode.Uri.parse(trimmed).fsPath;
+			} catch {
+				return trimmed;
+			}
+		}
+		return trimmed;
 	}
 
 	private isRequestMessage(message: unknown): message is ProtocolRequest {

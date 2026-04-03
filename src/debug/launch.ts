@@ -1,4 +1,8 @@
-import { DebugSourceBreakpoint, buildSourceBreakpointArgs } from "./breakpoints";
+import {
+	DebugSourceBreakpoint,
+	buildSourceBreakpointArgs,
+	buildSourceLineFallbackArgs,
+} from "./breakpoints";
 
 export interface MantraSemanticBreakpoints {
 	callable?: string[];
@@ -22,6 +26,7 @@ export interface MantraResolvedDebugConfiguration {
 	congruenceBudget?: number;
 	headDispatch: boolean;
 	backtracking: boolean;
+	sourceLineFallback: boolean;
 	args: string[];
 	env?: Record<string, string>;
 	semanticBreakpoints?: MantraSemanticBreakpoints;
@@ -103,6 +108,9 @@ export function buildDebuggerLaunchArgs(
 		config.semanticBreakpoints?.inference
 	);
 	args.push(...buildSourceBreakpointArgs(sourceBreakpoints));
+	if (config.sourceLineFallback) {
+		args.push(...buildSourceLineFallbackArgs(sourceBreakpoints, config.file));
+	}
 	args.push(...config.args);
 	args.push(config.file);
 
@@ -177,13 +185,17 @@ export function normalizeResolvedDebugConfiguration(
 				? input.eventLog.trim()
 				: "off",
 		beamWidth: isPositiveInteger(input.beamWidth) ? input.beamWidth : undefined,
-		congruenceBudget: isCongruenceBudget(input.congruenceBudget)
-			? input.congruenceBudget
-			: undefined,
-		headDispatch: headDispatchValue,
-		backtracking: backtrackingValue,
-		args,
-		env,
+			congruenceBudget: isCongruenceBudget(input.congruenceBudget)
+				? input.congruenceBudget
+				: undefined,
+			headDispatch: headDispatchValue,
+			backtracking: backtrackingValue,
+			sourceLineFallback:
+				typeof input.sourceLineFallback === "boolean"
+					? input.sourceLineFallback
+					: false,
+			args,
+			env,
 		semanticBreakpoints:
 			semanticBreakpointsInput === undefined
 				? undefined

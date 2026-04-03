@@ -131,6 +131,11 @@
                 "default": false,
                 "description": "Enable matcher backtracking."
               },
+              "sourceLineFallback": {
+                "type": "boolean",
+                "default": false,
+                "description": "Also emit line-only source breakpoints for editor breakpoints in the launched file."
+              },
               "args": {
                 "type": "array",
                 "items": {

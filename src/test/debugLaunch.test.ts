@@ -1,5 +1,8 @@
 import * as assert from "assert";
-import { buildSourceBreakpointArgs } from "../debug/breakpoints";
+import {
+	buildSourceBreakpointArgs,
+	buildSourceLineFallbackArgs,
+} from "../debug/breakpoints";
 import {
 	buildDebuggerLaunchArgs,
 	createRuntimeLaunchSpec,
@@ -22,6 +25,7 @@ suite("Debug Launch Builder", () => {
 		assert.strictEqual(normalized.eventLog, "off");
 		assert.strictEqual(normalized.headDispatch, true);
 		assert.strictEqual(normalized.backtracking, false);
+		assert.strictEqual(normalized.sourceLineFallback, false);
 		assert.deepStrictEqual(normalized.args, []);
 	});
 
@@ -33,7 +37,12 @@ suite("Debug Launch Builder", () => {
 				{ path: "/tmp/a.m", line: 11, column: 3 },
 				{ path: "/tmp/b.m", line: 1, enabled: false },
 			]),
-			["--break-source=/tmp/a.m:10", "--break-source=/tmp/a.m:11:3"]
+			[
+				"--break-source=/tmp/a.m:10",
+				"--break-source=*a.m:10",
+				"--break-source=/tmp/a.m:11:3",
+				"--break-source=*a.m:11:3",
+			]
 		);
 	});
 
@@ -51,6 +60,7 @@ suite("Debug Launch Builder", () => {
 				congruenceBudget: 0,
 				headDispatch: false,
 				backtracking: true,
+				sourceLineFallback: true,
 				args: ["--custom-flag"],
 				env: { MANTRA_ENV: "1" },
 				semanticBreakpoints: {
@@ -82,9 +92,27 @@ suite("Debug Launch Builder", () => {
 			"--break-rule=*step*",
 			"--break-inference=*step=1*",
 			"--break-source=/tmp/workspace/input.m:3",
+			"--break-source=*input.m:3",
+			"--break-source=3",
 			"--custom-flag",
 			"/tmp/workspace/input.m",
 		]);
+	});
+
+	test("builds line-only fallback args only for launch file breakpoints", () => {
+		assert.deepStrictEqual(
+			buildSourceLineFallbackArgs(
+				[
+					{ path: "/tmp/workspace/input.m", line: 3 },
+					{ path: "/tmp/workspace/input.m", line: 3 },
+					{ path: "/tmp/workspace/other.m", line: 3 },
+					{ path: "/tmp/workspace/input.m", line: 4, enabled: false },
+					{ path: "input.m", line: 5 },
+				],
+				"/tmp/workspace/input.m"
+			),
+			["--break-source=3", "--break-source=5"]
+		);
 	});
 
 	test("creates runtime launch spec with merged env", () => {

@@ -74,6 +74,7 @@ suite("Debug Configuration Provider", () => {
 		assert.strictEqual(resolved.eventLog, "off");
 		assert.strictEqual(resolved.headDispatch, true);
 		assert.strictEqual(resolved.backtracking, false);
+		assert.strictEqual(resolved.sourceLineFallback, false);
 		assert.deepStrictEqual(resolved.args, []);
 	});
 
@@ -101,6 +102,7 @@ suite("Debug Configuration Provider", () => {
 			eventLog: "trace",
 			headDispatch: false,
 			backtracking: true,
+			sourceLineFallback: false,
 			args: ["--debug-ir"],
 		} as vscode.DebugConfiguration);
 
@@ -116,6 +118,7 @@ suite("Debug Configuration Provider", () => {
 		assert.strictEqual(resolved.eventLog, "trace");
 		assert.strictEqual(resolved.headDispatch, false);
 		assert.strictEqual(resolved.backtracking, true);
+		assert.strictEqual(resolved.sourceLineFallback, false);
 		assert.deepStrictEqual(resolved.args, ["--debug-ir"]);
 	});
 });
