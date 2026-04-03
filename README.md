@@ -30,6 +30,10 @@ Implemented in this scaffold:
   - runtime launch via inline adapter (`--debugger-cli` plus mapped flags)
   - source + semantic breakpoint flags passed through (`--break-*`)
   - output forwarding and paused/terminated event mapping
+  - `next`, `step in`, and `step out` mapped to runtime `next` / `step` / `finish`
+  - Watch expressions for read-only trie inspection:
+    - bare `<path>` defaults to `vars:<path>`
+    - explicit `vars:<path>` and `settings:<path>`
   - Variables view scopes from runtime inspect snapshot and lazy trie inspection:
     - `Runtime`
     - `Frame`
@@ -41,8 +45,8 @@ Implemented in this scaffold:
 Not implemented yet:
 
 - test explorer integration
-- step/next/step-out controls (runtime-dependent)
-- direct value editing/watch expressions
+- asynchronous pause
+- direct value editing
 
 ## Install Dependencies
 

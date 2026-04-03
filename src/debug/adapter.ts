@@ -3,11 +3,15 @@ import * as vscode from "vscode";
 import { DebugSourceBreakpoint } from "./breakpoints";
 import {
 	buildInspectChildrenCommand,
+	buildInspectValueCommand,
 	buildLazyInspectVariables,
+	formatInspectValueResult,
 	LazyInspectDomain,
 	LazyInspectScopeDescriptor,
 	RuntimeInspectChildrenSnapshot,
+	RuntimeInspectValueSnapshot,
 	ScopeVariable,
+	parseWatchExpression,
 } from "./inspectTree";
 import {
 	createRuntimeLaunchSpec,
@@ -35,6 +39,7 @@ interface InspectVariableRef {
 interface RuntimeInspectSnapshot {
 	pauseReason?: string;
 	pauseMessage?: string;
+	pauseLocation?: RuntimeStopLocation;
 	frame: Record<string, string>;
 	context: Record<string, string>;
 	variables: InspectVariableRef[];
@@ -65,6 +70,12 @@ interface PendingLazyVariablesRequest {
 	reference: number;
 	descriptor: LazyInspectScopeDescriptor;
 	sawLegacySnapshot: boolean;
+}
+
+interface PendingEvaluateRequest {
+	request: ProtocolRequest;
+	domain: LazyInspectDomain;
+	path: string;
 }
 
 interface ProtocolRequest {
@@ -104,6 +115,7 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	private readonly sourceBreakpointsByPath = new Map<string, DebugSourceBreakpoint[]>();
 	private readonly variableScopes = new Map<number, VariableScopeEntry>();
 	private readonly inspectChildrenQueue: PendingLazyVariablesRequest[] = [];
+	private readonly inspectValueQueue: PendingEvaluateRequest[] = [];
 
 	private sequence = 1;
 	private breakpointId = 1;
@@ -122,6 +134,9 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	private inspectTreeSupported = true;
 	private inspectChildrenCapture: RuntimeInspectChildrenSnapshot | undefined;
 	private inspectChildrenRequestActive: PendingLazyVariablesRequest | undefined;
+	private inspectValueCapture: RuntimeInspectValueSnapshot | undefined;
+	private inspectValueRequestActive: PendingEvaluateRequest | undefined;
+	private readonly pendingStackTraceRequests: ProtocolRequest[] = [];
 
 	constructor(private readonly session: vscode.DebugSession) {}
 
@@ -166,6 +181,9 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			case "variables":
 				this.handleVariables(message);
 				break;
+			case "evaluate":
+				this.handleEvaluate(message);
+				break;
 			case "continue":
 				this.handleContinue(message);
 				break;
@@ -178,14 +196,13 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 				);
 				break;
 			case "next":
+				this.handleResumeCommand(message, "next");
+				break;
 			case "stepIn":
+				this.handleResumeCommand(message, "step");
+				break;
 			case "stepOut":
-				this.sendResponse(
-					message,
-					{},
-					false,
-					"Step controls are not yet supported by the current mantra runtime."
-				);
+				this.handleResumeCommand(message, "finish");
 				break;
 			case "disconnect":
 			case "terminate":
@@ -317,11 +334,18 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	}
 
 	private handleStackTrace(request: ProtocolRequest): void {
-		const frame = this.createTopStackFrame();
-		this.sendResponse(request, {
-			stackFrames: [frame],
-			totalFrames: 1,
-		});
+		if (
+			this.stopState !== undefined &&
+			this.stopState.location === undefined &&
+			this.inspectSnapshot === undefined &&
+			this.inspectSupported
+		) {
+			this.requestInspectSnapshot();
+			this.pendingStackTraceRequests.push(request);
+			return;
+		}
+
+		this.sendStackTraceResponse(request);
 	}
 
 	private handleScopes(request: ProtocolRequest): void {
@@ -457,13 +481,82 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		this.enqueueLazyVariablesRequest(request, ref, entry.descriptor);
 	}
 
+	private handleEvaluate(request: ProtocolRequest): void {
+		const args = (request.arguments as
+			| {
+					expression?: string;
+					context?: string;
+			  }
+			| undefined) ?? { expression: "" };
+		const context = args.context ?? "watch";
+		if (context === "hover") {
+			this.sendResponse(
+				request,
+				{
+					result: "",
+					variablesReference: 0,
+				},
+				false,
+				"Hover evaluation is not supported by the mantra debugger."
+			);
+			return;
+		}
+		if (this.stopState === undefined) {
+			this.sendResponse(
+				request,
+				{
+					result: "",
+					variablesReference: 0,
+				},
+				false,
+				"Watch evaluation requires a paused debug session."
+			);
+			return;
+		}
+		if (!this.inspectSupported) {
+			this.sendResponse(
+				request,
+				{
+					result: "",
+					variablesReference: 0,
+				},
+				false,
+				"Watch evaluation requires inspect support in the mantra runtime."
+			);
+			return;
+		}
+
+		const parsed = parseWatchExpression(args.expression ?? "");
+		if (parsed.value === undefined) {
+			this.sendResponse(
+				request,
+				{
+					result: "",
+					variablesReference: 0,
+				},
+				false,
+				parsed.error ?? "Invalid watch expression."
+			);
+			return;
+		}
+
+		this.enqueueEvaluateRequest(request, parsed.value.domain, parsed.value.path);
+	}
+
 	private handleContinue(request: ProtocolRequest): void {
+		this.handleResumeCommand(request, "continue");
+	}
+
+	private handleResumeCommand(
+		request: ProtocolRequest,
+		command: "continue" | "next" | "step" | "finish"
+	): void {
 		if (this.runtime === undefined || !this.runtime.stdin.writable) {
 			this.sendResponse(request, {}, false, "Debugger runtime is not active.");
 			return;
 		}
 
-		this.runtime.stdin.write("continue\n");
+		this.runtime.stdin.write(`${command}\n`);
 		this.stopState = undefined;
 		this.resetInspectState();
 		this.sendResponse(request, {
@@ -545,6 +638,10 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	}
 
 	private processRuntimeLine(line: string, channel: "stdout" | "stderr"): void {
+		if (this.tryProcessInspectValueLine(line)) {
+			return;
+		}
+
 		if (this.tryProcessInspectChildrenLine(line)) {
 			return;
 		}
@@ -565,6 +662,10 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			if (this.inspectChildrenRequestActive !== undefined) {
 				this.resolveLazyVariablesFallback();
 			}
+			this.failActiveEvaluateRequest(
+				"Watch evaluation requires inspect value support in the mantra runtime."
+			);
+			this.flushPendingStackTraceRequests();
 		}
 
 		if (
@@ -573,6 +674,14 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		) {
 			this.resolveLazyVariablesFallback();
 		}
+		if (
+			this.inspectValueRequestActive !== undefined &&
+			line.startsWith("Usage: inspect ")
+		) {
+			this.failActiveEvaluateRequest(
+				"Watch evaluation requires inspect value support in the mantra runtime."
+			);
+		}
 
 		const pauseMatch = line.match(/^Debugger paused:\s*(.+)$/i);
 		if (pauseMatch !== null) {
@@ -580,6 +689,8 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			const reason =
 				reasonText === "breakpoint"
 					? "breakpoint"
+					: reasonText === "step"
+						? "step"
 					: reasonText === "exception"
 						? "exception"
 						: "pause";
@@ -616,6 +727,7 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 					location,
 				};
 			}
+			this.flushPendingStackTraceRequests();
 		}
 	}
 
@@ -652,8 +764,28 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		return undefined;
 	}
 
+	private sendStackTraceResponse(request: ProtocolRequest): void {
+		const frame = this.createTopStackFrame();
+		this.sendResponse(request, {
+			stackFrames: [frame],
+			totalFrames: 1,
+		});
+	}
+
+	private flushPendingStackTraceRequests(): void {
+		if (this.pendingStackTraceRequests.length === 0) {
+			return;
+		}
+
+		const pending = this.pendingStackTraceRequests.splice(0);
+		for (const request of pending) {
+			this.sendStackTraceResponse(request);
+		}
+	}
+
 	private createTopStackFrame(): Record<string, unknown> {
-		const location = this.stopState?.location;
+		const location =
+			this.stopState?.location ?? this.inspectSnapshot?.pauseLocation;
 		const filePath = location?.file ?? this.launchConfig?.file;
 		const line = location?.line ?? 1;
 		const column = location?.column ?? 1;
@@ -790,6 +922,9 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		this.inspectCapture = undefined;
 		this.inspectRequestInFlight = false;
 		this.inspectChildrenCapture = undefined;
+		this.inspectValueCapture = undefined;
+		this.flushPendingStackTraceRequests();
+		this.flushPendingEvaluateRequests("Watch evaluation canceled.");
 		this.flushPendingLazyVariablesRequests();
 		this.clearVariableScopes();
 	}
@@ -874,6 +1009,116 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		this.completeLazyVariablesRequest(pending.descriptor.fallbackVariables ?? []);
 	}
 
+	private enqueueEvaluateRequest(
+		request: ProtocolRequest,
+		domain: LazyInspectDomain,
+		path: string
+	): void {
+		if (this.runtime === undefined || !this.runtime.stdin.writable) {
+			this.sendResponse(
+				request,
+				{
+					result: "",
+					variablesReference: 0,
+				},
+				false,
+				"Debugger runtime is not active."
+			);
+			return;
+		}
+		this.inspectValueQueue.push({
+			request,
+			domain,
+			path,
+		});
+		this.pumpEvaluateRequests();
+	}
+
+	private pumpEvaluateRequests(): void {
+		if (this.inspectValueRequestActive !== undefined) {
+			return;
+		}
+		if (this.runtime === undefined || !this.runtime.stdin.writable) {
+			return;
+		}
+		const pending = this.inspectValueQueue.shift();
+		if (pending === undefined) {
+			return;
+		}
+		this.inspectValueRequestActive = pending;
+		this.inspectValueCapture = undefined;
+		this.runtime.stdin.write(
+			`${buildInspectValueCommand(pending.domain, pending.path)}\n`
+		);
+	}
+
+	private completeEvaluateRequest(snapshot: RuntimeInspectValueSnapshot): void {
+		const pending = this.inspectValueRequestActive;
+		if (pending === undefined) {
+			return;
+		}
+
+		const variablesReference =
+			snapshot.hasChildren === true
+				? this.createLazyScopeVariables({
+						domain: snapshot.domain ?? pending.domain,
+						path: snapshot.query ?? pending.path,
+						resolvedPath: snapshot.resolvedPath,
+						preview: snapshot.preview,
+						hasChildren: true,
+				  })
+				: 0;
+		const body: Record<string, unknown> = {
+			result: formatInspectValueResult(snapshot),
+			variablesReference,
+		};
+		if (snapshot.domain !== undefined) {
+			body.type = snapshot.domain;
+		}
+
+		this.inspectValueCapture = undefined;
+		this.inspectValueRequestActive = undefined;
+		this.sendResponse(pending.request, body);
+		this.pumpEvaluateRequests();
+	}
+
+	private failActiveEvaluateRequest(message: string): void {
+		const pending = this.inspectValueRequestActive;
+		if (pending === undefined) {
+			return;
+		}
+		this.inspectValueCapture = undefined;
+		this.inspectValueRequestActive = undefined;
+		this.sendResponse(
+			pending.request,
+			{
+				result: "",
+				variablesReference: 0,
+			},
+			false,
+			message
+		);
+		this.pumpEvaluateRequests();
+	}
+
+	private flushPendingEvaluateRequests(message: string): void {
+		this.failActiveEvaluateRequest(message);
+		while (this.inspectValueQueue.length > 0) {
+			const pending = this.inspectValueQueue.shift();
+			if (pending !== undefined) {
+				this.sendResponse(
+					pending.request,
+					{
+						result: "",
+						variablesReference: 0,
+					},
+					false,
+					message
+				);
+			}
+		}
+	}
+
 	private parseInspectBoolean(value: string): boolean | undefined {
 		if (value === "1") {
 			return true;
@@ -950,6 +1195,7 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			) {
 				this.resolveLazyVariablesFallback();
 			}
+			this.flushPendingStackTraceRequests();
 			return true;
 		}
 
@@ -966,6 +1212,27 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 						this.inspectCapture.pauseReason = value;
 					} else if (key === "message") {
 						this.inspectCapture.pauseMessage = value;
+					} else if (key === "source-path") {
+						this.inspectCapture.pauseLocation = {
+							...(this.inspectCapture.pauseLocation ?? {}),
+							file: value,
+						};
+					} else if (key === "source-line") {
+						const parsed = this.parseNonNegativeInteger(value);
+						if (parsed !== undefined) {
+							this.inspectCapture.pauseLocation = {
+								...(this.inspectCapture.pauseLocation ?? {}),
+								line: parsed,
+							};
+						}
+					} else if (key === "source-col") {
+						const parsed = this.parseNonNegativeInteger(value);
+						if (parsed !== undefined) {
+							this.inspectCapture.pauseLocation = {
+								...(this.inspectCapture.pauseLocation ?? {}),
+								column: parsed,
+							};
+						}
 					}
 				}
 				return true;
@@ -1038,6 +1305,80 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 				if (parts.length >= 3) {
 					this.inspectCapture.events.push(this.joinInspectValue(parts, 2));
 				}
+				return true;
+		}
+
+		return true;
+	}
+
+	private tryProcessInspectValueLine(line: string): boolean {
+		if (!line.startsWith("@inspect-value\t")) {
+			return false;
+		}
+
+		const parts = line.split("\t");
+		if (parts.length < 2) {
+			return true;
+		}
+
+		const section = parts[1];
+		if (section === "begin") {
+			this.inspectValueCapture = {};
+			return true;
+		}
+
+		if (section === "end") {
+			const pending = this.inspectValueRequestActive;
+			if (pending !== undefined) {
+				this.completeEvaluateRequest({
+					domain: this.inspectValueCapture?.domain ?? pending.domain,
+					query: this.inspectValueCapture?.query ?? pending.path,
+					resolvedPath: this.inspectValueCapture?.resolvedPath,
+					present: this.inspectValueCapture?.present,
+					ref: this.inspectValueCapture?.ref,
+					hasChildren: this.inspectValueCapture?.hasChildren,
+					preview: this.inspectValueCapture?.preview,
+				});
+			}
+			this.inspectValueCapture = undefined;
+			return true;
+		}
+
+		if (this.inspectValueCapture === undefined) {
+			return true;
+		}
+
+		switch (section) {
+			case "domain": {
+				const domain = this.parseLazyInspectDomain(this.joinInspectValue(parts, 2));
+				if (domain !== undefined) {
+					this.inspectValueCapture.domain = domain;
+				}
+				return true;
+			}
+			case "query":
+				this.inspectValueCapture.query = this.joinInspectValue(parts, 2);
+				return true;
+			case "resolved":
+				this.inspectValueCapture.resolvedPath = this.joinInspectValue(parts, 2);
+				return true;
+			case "present":
+				this.inspectValueCapture.present = this.parseInspectBoolean(
+					this.joinInspectValue(parts, 2)
+				);
+				return true;
+			case "ref":
+				this.inspectValueCapture.ref = this.parseInspectReference(
+					this.joinInspectValue(parts, 2)
+				);
+				return true;
+			case "has-children":
+				this.inspectValueCapture.hasChildren = this.parseInspectBoolean(
+					this.joinInspectValue(parts, 2)
+				);
+				return true;
+			case "preview":
+				this.inspectValueCapture.preview = this.joinInspectValue(parts, 2);
 				return true;
 		}
 

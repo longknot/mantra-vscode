@@ -1,7 +1,10 @@
 import * as assert from "assert";
 import {
 	buildInspectChildrenCommand,
+	buildInspectValueCommand,
 	buildLazyInspectVariables,
+	formatInspectValueResult,
+	parseWatchExpression,
 	RuntimeInspectChildrenSnapshot,
 } from "../debug/inspectTree";
 
@@ -11,6 +14,11 @@ suite("Inspect Tree Helpers", () => {
 		assert.strictEqual(
 			buildInspectChildrenCommand("settings", "mantra.inference"),
 			"inspect children settings mantra.inference"
+		);
+		assert.strictEqual(buildInspectValueCommand("vars", ""), "inspect value vars");
+		assert.strictEqual(
+			buildInspectValueCommand("settings", "mantra.inference.beam"),
+			"inspect value settings mantra.inference.beam"
 		);
 	});
 
@@ -76,5 +84,57 @@ suite("Inspect Tree Helpers", () => {
 				variablesReference: 7,
 			},
 		]);
+	});
+
+	test("parses bare and explicit watch expressions", () => {
+		assert.deepStrictEqual(parseWatchExpression("foo.bar[1]"), {
+			value: {
+				domain: "vars",
+				path: "foo.bar[1]",
+			},
+		});
+		assert.deepStrictEqual(parseWatchExpression("vars: foo"), {
+			value: {
+				domain: "vars",
+				path: "foo",
+			},
+		});
+		assert.deepStrictEqual(parseWatchExpression("settings: mantra.inference.beam"), {
+			value: {
+				domain: "settings",
+				path: "mantra.inference.beam",
+			},
+		});
+	});
+
+	test("rejects unsupported watch categories", () => {
+		assert.deepStrictEqual(parseWatchExpression("other:foo"), {
+			error: 'Unsupported watch category "other". Use vars:<path> or settings:<path>.',
+		});
+	});
+
+	test("formats inspect value results for present, structural, and missing paths", () => {
+		assert.strictEqual(
+			formatInspectValueResult({
+				present: true,
+				preview: "5",
+				hasChildren: false,
+			}),
+			"5"
+		);
+		assert.strictEqual(
+			formatInspectValueResult({
+				present: false,
+				hasChildren: true,
+			}),
+			"<children>"
+		);
+		assert.strictEqual(
+			formatInspectValueResult({
+				present: false,
+				hasChildren: false,
+			}),
+			"<not found>"
+		);
 	});
 });

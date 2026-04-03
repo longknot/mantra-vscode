@@ -3,6 +3,7 @@
   "displayName": "Mantra",
   "description": "VSCode tooling for the Mantra language",
   "version": "0.0.1",
+  "repository": "https://github.com/longknot/mantra-vscode.git",
   "engines": {
     "vscode": "^1.103.0"
   },
