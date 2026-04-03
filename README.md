@@ -36,6 +36,13 @@ From this folder:
 npm install
 ```
 
+For Linux-based extension test runs (`npm test`), VS Code/Electron also needs system libraries. On Ubuntu 24.04, install:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y libnspr4 libnss3 libasound2t64 libxkbfile1
+```
+
 ## Development
 
 Build:

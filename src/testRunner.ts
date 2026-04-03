@@ -1,22 +1,14 @@
-import * as path from "path";
 import * as vscode from "vscode";
+import {
+	buildRunTestsShellCommand,
+	inferCaseNameFromPath,
+	TestCommandConfig,
+} from "./testRunnerCommand";
 
 let mantraTestTerminal: vscode.Terminal | undefined;
 
 function getWorkspaceRoot(): string | undefined {
 	return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-}
-
-function shellQuote(value: string): string {
-	return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function resolveCommandPath(commandPath: string): string {
-	const workspaceRoot = getWorkspaceRoot();
-	if (workspaceRoot === undefined || path.isAbsolute(commandPath)) {
-		return commandPath;
-	}
-	return path.join(workspaceRoot, commandPath);
 }
 
 function getTerminal(): vscode.Terminal {
@@ -26,20 +18,15 @@ function getTerminal(): vscode.Terminal {
 	return mantraTestTerminal;
 }
 
-function buildTestCommandParts(filterCaseName?: string): string[] {
+function getTestCommandConfig(workspaceRoot: string): TestCommandConfig {
 	const config = vscode.workspace.getConfiguration("mantra");
-	const testsCommand = resolveCommandPath(
-		config.get<string>("tests.command", "tests/run.sh")
-	);
+	const testsCommand = config.get<string>("tests.command", "tests/run.sh");
 	const noBuild = config.get<boolean>("tests.noBuild", true);
-	const parts = [testsCommand];
-	if (noBuild) {
-		parts.push("--no-build");
-	}
-	if (filterCaseName !== undefined && filterCaseName.trim() !== "") {
-		parts.push("--filter", filterCaseName.trim());
-	}
-	return parts;
+	return {
+		workspaceRoot,
+		testsCommand,
+		noBuild,
+	};
 }
 
 function runTestCommand(filterCaseName?: string): void {
@@ -50,8 +37,10 @@ function runTestCommand(filterCaseName?: string): void {
 		);
 		return;
 	}
-	const cmdParts = buildTestCommandParts(filterCaseName).map(shellQuote);
-	const command = `cd ${shellQuote(workspaceRoot)} && ${cmdParts.join(" ")}`;
+	const command = buildRunTestsShellCommand(
+		getTestCommandConfig(workspaceRoot),
+		filterCaseName
+	);
 	const terminal = getTerminal();
 	terminal.show(true);
 	terminal.sendText(command, true);
@@ -62,15 +51,7 @@ function inferCaseNameFromActiveEditor(): string | undefined {
 	if (editor === undefined || editor.document.uri.scheme !== "file") {
 		return undefined;
 	}
-	const fsPath = editor.document.uri.fsPath;
-	const baseName = path.basename(fsPath);
-	if (baseName.endsWith(".in")) {
-		return baseName.slice(0, -3);
-	}
-	if (baseName.endsWith(".out")) {
-		return baseName.slice(0, -4);
-	}
-	return undefined;
+	return inferCaseNameFromPath(editor.document.uri.fsPath);
 }
 
 export function registerRunTestsAllCommand(): vscode.Disposable {

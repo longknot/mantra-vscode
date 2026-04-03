@@ -1,22 +1,14 @@
-import * as path from "path";
 import * as vscode from "vscode";
+import {
+	buildRunFileShellCommand,
+	buildRunSelectionShellCommand,
+	RuntimeCommandConfig,
+} from "./runnerCommand";
 
 let mantraTerminal: vscode.Terminal | undefined;
 
 function getWorkspaceRoot(): string | undefined {
 	return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-}
-
-function shellQuote(value: string): string {
-	return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function resolveCommandPath(commandPath: string): string {
-	const workspaceRoot = getWorkspaceRoot();
-	if (workspaceRoot === undefined || path.isAbsolute(commandPath)) {
-		return commandPath;
-	}
-	return path.join(workspaceRoot, commandPath);
 }
 
 function getTerminal(): vscode.Terminal {
@@ -26,13 +18,15 @@ function getTerminal(): vscode.Terminal {
 	return mantraTerminal;
 }
 
-function buildRuntimeArgs(extraArgs: string[]): string[] {
+function getRuntimeCommandConfig(): RuntimeCommandConfig {
 	const config = vscode.workspace.getConfiguration("mantra");
-	const runtimePath = resolveCommandPath(
-		config.get<string>("runtime.path", "bin/mantra")
-	);
+	const runtimePath = config.get<string>("runtime.path", "bin/mantra");
 	const defaultArgs = config.get<string[]>("runtime.defaultArgs", []);
-	return [runtimePath, ...defaultArgs, ...extraArgs];
+	return {
+		workspaceRoot: getWorkspaceRoot(),
+		runtimePath,
+		defaultArgs,
+	};
 }
 
 function runShellCommand(command: string): void {
@@ -42,13 +36,7 @@ function runShellCommand(command: string): void {
 }
 
 function runWithArgs(extraArgs: string[]): void {
-	const workspaceRoot = getWorkspaceRoot();
-	const args = buildRuntimeArgs(extraArgs).map(shellQuote);
-	const runtimeCommand = args.join(" ");
-	const command =
-		workspaceRoot === undefined
-			? runtimeCommand
-			: `cd ${shellQuote(workspaceRoot)} && ${runtimeCommand}`;
+	const command = buildRunFileShellCommand(getRuntimeCommandConfig(), extraArgs);
 	runShellCommand(command);
 }
 
@@ -93,14 +81,10 @@ async function runCurrentSelection(): Promise<void> {
 		vscode.window.showWarningMessage("Select Mantra source text to run.");
 		return;
 	}
-	const workspaceRoot = getWorkspaceRoot();
-	const runtimeArgs = buildRuntimeArgs([]);
-	const runtimeCommand = runtimeArgs.map(shellQuote).join(" ");
-	const runCmd = `printf '%s\n' ${shellQuote(selectionText)} | ${runtimeCommand}`;
-	const command =
-		workspaceRoot === undefined
-			? runCmd
-			: `cd ${shellQuote(workspaceRoot)} && ${runCmd}`;
+	const command = buildRunSelectionShellCommand(
+		getRuntimeCommandConfig(),
+		selectionText
+	);
 	runShellCommand(command);
 }
 

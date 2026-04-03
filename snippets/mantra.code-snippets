@@ -24,7 +24,7 @@
     "prefix": "witness",
     "body": [
       "{ W = ${1:subject} => ${2:target} ?|= [ ${3:rule} ] : ${4:10} };",
-      "print { $W* };"
+      "print { \\$W* };"
     ],
     "description": "Create and print an inference witness."
   },

@@ -23,6 +23,9 @@ export class MantraDebugConfigurationProvider
 		if (config.file === undefined) {
 			config.file = "${file}";
 		}
+		if (config.args === undefined) {
+			config.args = [];
+		}
 		return config;
 	}
 }

@@ -1,15 +1,226 @@
-import * as assert from 'assert';
+import * as assert from "assert";
+import * as vscode from "vscode";
+import { MantraDebugConfigurationProvider } from "../debug/configurationProvider";
+import {
+	buildRunFileShellCommand,
+	buildRunSelectionShellCommand,
+	buildRuntimeArgs,
+	resolveCommandPath,
+	shellQuote,
+} from "../runnerCommand";
+import {
+	buildRunTestsShellCommand,
+	buildTestCommandParts,
+	inferCaseNameFromPath,
+} from "../testRunnerCommand";
 
-// You can import and use all API from the 'vscode' module
-// as well as import your extension to test it
-import * as vscode from 'vscode';
-// import * as myExtension from '../../extension';
+function getMantraExtension(): vscode.Extension<unknown> {
+	const extension = vscode.extensions.all.find(
+		(ext) => ext.packageJSON?.name === "mantra-vscode"
+	);
+	assert.ok(extension, "Expected mantra-vscode extension to be installed in test host");
+	return extension;
+}
 
-suite('Extension Test Suite', () => {
-	vscode.window.showInformationMessage('Start all tests.');
+suite("Extension Smoke Tests", () => {
+	test("activates extension", async () => {
+		const extension = getMantraExtension();
+		await extension.activate();
+		assert.strictEqual(extension.isActive, true);
+	});
 
-	test('Sample test', () => {
-		assert.strictEqual(-1, [1, 2, 3].indexOf(5));
-		assert.strictEqual(-1, [1, 2, 3].indexOf(0));
+	test("registers mantra commands on activation", async () => {
+		const extension = getMantraExtension();
+		await extension.activate();
+
+		const commands = await vscode.commands.getCommands(true);
+		const expected = [
+			"mantra.runFile",
+			"mantra.runSelection",
+			"mantra.runFileRaw",
+			"mantra.runFileDebugIR",
+			"mantra.runTestsAll",
+			"mantra.runTestsFilterCurrentCase",
+		];
+
+		for (const id of expected) {
+			assert.ok(commands.includes(id), `Expected command to be registered: ${id}`);
+		}
+	});
+});
+
+suite("Debug Configuration Provider", () => {
+	test("applies default fields when missing", () => {
+		const provider = new MantraDebugConfigurationProvider();
+		const folder = {
+			uri: vscode.Uri.file("/tmp/mantra-workspace"),
+			name: "mantra-workspace",
+			index: 0,
+		} as vscode.WorkspaceFolder;
+		const resolved = provider.resolveDebugConfiguration(
+			folder,
+			{} as vscode.DebugConfiguration
+		);
+
+		assert.strictEqual(resolved.type, "mantra");
+		assert.strictEqual(resolved.request, "launch");
+		assert.strictEqual(resolved.name, "Mantra Debug");
+		assert.strictEqual(resolved.program, "/tmp/mantra-workspace/bin/mantra");
+		assert.strictEqual(resolved.file, "${file}");
+		assert.deepStrictEqual(resolved.args, []);
+	});
+
+	test("uses workspace token when folder is undefined", () => {
+		const provider = new MantraDebugConfigurationProvider();
+		const resolved = provider.resolveDebugConfiguration(
+			undefined,
+			{} as vscode.DebugConfiguration
+		);
+		assert.strictEqual(resolved.program, "${workspaceFolder}/bin/mantra");
+	});
+
+	test("does not override explicit debug configuration", () => {
+		const provider = new MantraDebugConfigurationProvider();
+		const resolved = provider.resolveDebugConfiguration(undefined, {
+			type: "mantra",
+			request: "launch",
+			name: "Custom",
+			program: "/opt/mantra/bin/mantra",
+			file: "/tmp/example.m",
+			args: ["--debug-ir"],
+		} as vscode.DebugConfiguration);
+
+		assert.strictEqual(resolved.type, "mantra");
+		assert.strictEqual(resolved.request, "launch");
+		assert.strictEqual(resolved.name, "Custom");
+		assert.strictEqual(resolved.program, "/opt/mantra/bin/mantra");
+		assert.strictEqual(resolved.file, "/tmp/example.m");
+		assert.deepStrictEqual(resolved.args, ["--debug-ir"]);
+	});
+});
+
+suite("Runner Command Builders", () => {
+	test("shell-quote escapes single quotes", () => {
+		assert.strictEqual(shellQuote("a'b"), "'a'\\''b'");
+	});
+
+	test("resolve command path handles relative and absolute runtime paths", () => {
+		assert.strictEqual(
+			resolveCommandPath("bin/mantra", "/tmp/workspace"),
+			"/tmp/workspace/bin/mantra"
+		);
+		assert.strictEqual(
+			resolveCommandPath("/opt/mantra/bin/mantra", "/tmp/workspace"),
+			"/opt/mantra/bin/mantra"
+		);
+	});
+
+	test("build runtime args preserves ordering", () => {
+		assert.deepStrictEqual(
+			buildRuntimeArgs(
+				{
+					workspaceRoot: "/tmp/workspace",
+					runtimePath: "bin/mantra",
+					defaultArgs: ["--trace", "1"],
+				},
+				["--raw", "/tmp/input.m"]
+			),
+			[
+				"/tmp/workspace/bin/mantra",
+				"--trace",
+				"1",
+				"--raw",
+				"/tmp/input.m",
+			]
+		);
+	});
+
+	test("build file command adds workspace cd prefix", () => {
+		const command = buildRunFileShellCommand(
+			{
+				workspaceRoot: "/tmp/workspace",
+				runtimePath: "bin/mantra",
+				defaultArgs: ["--trace"],
+			},
+			["example.m"]
+		);
+		assert.strictEqual(
+			command,
+			"cd '/tmp/workspace' && '/tmp/workspace/bin/mantra' '--trace' 'example.m'"
+		);
+	});
+
+	test("build selection command pipes source text to runtime", () => {
+		const command = buildRunSelectionShellCommand(
+			{
+				workspaceRoot: "/tmp/workspace",
+				runtimePath: "bin/mantra",
+				defaultArgs: [],
+			},
+			"{ a'b }"
+		);
+		assert.strictEqual(
+			command,
+			"cd '/tmp/workspace' && printf '%s\\n' '{ a'\\''b }' | '/tmp/workspace/bin/mantra'"
+		);
+	});
+});
+
+suite("Test Runner Command Builders", () => {
+	test("build test command parts resolves path and applies options", () => {
+		assert.deepStrictEqual(
+			buildTestCommandParts(
+				{
+					workspaceRoot: "/tmp/workspace",
+					testsCommand: "tests/run.sh",
+					noBuild: true,
+				},
+				"  matcher_case  "
+			),
+			["/tmp/workspace/tests/run.sh", "--no-build", "--filter", "matcher_case"]
+		);
+	});
+
+	test("build test command parts omits optional flags", () => {
+		assert.deepStrictEqual(
+			buildTestCommandParts(
+				{
+					workspaceRoot: "/tmp/workspace",
+					testsCommand: "/opt/mantra/tests/run.sh",
+					noBuild: false,
+				},
+				"   "
+			),
+			["/opt/mantra/tests/run.sh"]
+		);
+	});
+
+	test("build run tests shell command includes workspace prefix", () => {
+		assert.strictEqual(
+			buildRunTestsShellCommand(
+				{
+					workspaceRoot: "/tmp/work space",
+					testsCommand: "tests/run.sh",
+					noBuild: true,
+				},
+				"matcher_case"
+			),
+			"cd '/tmp/work space' && '/tmp/work space/tests/run.sh' '--no-build' '--filter' 'matcher_case'"
+		);
+	});
+
+	test("infer case name from fixture path", () => {
+		assert.strictEqual(
+			inferCaseNameFromPath("/tmp/workspace/tests/cases/demo_case.in"),
+			"demo_case"
+		);
+		assert.strictEqual(
+			inferCaseNameFromPath("/tmp/workspace/tests/cases/demo_case.out"),
+			"demo_case"
+		);
+		assert.strictEqual(
+			inferCaseNameFromPath("/tmp/workspace/tests/cases/demo_case.m"),
+			undefined
+		);
 	});
 });
