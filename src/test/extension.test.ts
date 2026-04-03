@@ -67,6 +67,13 @@ suite("Debug Configuration Provider", () => {
 		assert.strictEqual(resolved.name, "Mantra Debug");
 		assert.strictEqual(resolved.program, "/tmp/mantra-workspace/bin/mantra");
 		assert.strictEqual(resolved.file, "${file}");
+		assert.strictEqual(resolved.cwd, "/tmp/mantra-workspace");
+		assert.strictEqual(resolved.raw, false);
+		assert.strictEqual(resolved.debugIR, false);
+		assert.strictEqual(resolved.postmortem, false);
+		assert.strictEqual(resolved.eventLog, "off");
+		assert.strictEqual(resolved.headDispatch, true);
+		assert.strictEqual(resolved.backtracking, false);
 		assert.deepStrictEqual(resolved.args, []);
 	});
 
@@ -87,6 +94,13 @@ suite("Debug Configuration Provider", () => {
 			name: "Custom",
 			program: "/opt/mantra/bin/mantra",
 			file: "/tmp/example.m",
+			cwd: "/tmp",
+			raw: true,
+			debugIR: true,
+			postmortem: true,
+			eventLog: "trace",
+			headDispatch: false,
+			backtracking: true,
 			args: ["--debug-ir"],
 		} as vscode.DebugConfiguration);
 
@@ -95,6 +109,13 @@ suite("Debug Configuration Provider", () => {
 		assert.strictEqual(resolved.name, "Custom");
 		assert.strictEqual(resolved.program, "/opt/mantra/bin/mantra");
 		assert.strictEqual(resolved.file, "/tmp/example.m");
+		assert.strictEqual(resolved.cwd, "/tmp");
+		assert.strictEqual(resolved.raw, true);
+		assert.strictEqual(resolved.debugIR, true);
+		assert.strictEqual(resolved.postmortem, true);
+		assert.strictEqual(resolved.eventLog, "trace");
+		assert.strictEqual(resolved.headDispatch, false);
+		assert.strictEqual(resolved.backtracking, true);
 		assert.deepStrictEqual(resolved.args, ["--debug-ir"]);
 	});
 });

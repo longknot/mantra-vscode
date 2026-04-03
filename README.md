@@ -19,14 +19,22 @@ Implemented in this scaffold:
 - Configuration settings:
   - `mantra.runtime.path`
   - `mantra.runtime.defaultArgs`
+  - `mantra.diagnostics.enableOnSave`
+  - `mantra.diagnostics.debounceMs`
   - `mantra.tests.command`
   - `mantra.tests.noBuild`
+- Diagnostics MVP:
+  - optional on-save runtime execution and parsed diagnostics in Problems view
+- Debugger MVP:
+  - `mantra` debug type with launch configuration defaults
+  - runtime launch via inline adapter (`--debugger-cli` plus mapped flags)
+  - source + semantic breakpoint flags passed through (`--break-*`)
+  - output forwarding and paused/terminated event mapping
 
 Not implemented yet:
 
-- diagnostics pipeline
-- debug adapter
 - test explorer integration
+  - richer stack/variable inspection and step controls (runtime-dependent)
 
 ## Install Dependencies
 
@@ -55,6 +63,17 @@ Watch:
 
 ```bash
 npm run watch
+```
+
+## Diagnostics (On Save)
+
+Diagnostics are opt-in. Enable them in workspace/user settings:
+
+```json
+{
+  "mantra.diagnostics.enableOnSave": true,
+  "mantra.diagnostics.debounceMs": 250
+}
 ```
 
 Run extension host:

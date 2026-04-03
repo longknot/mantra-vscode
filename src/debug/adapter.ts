@@ -1,9 +1,554 @@
-export interface MantraDebugAdapterOptions {
-	readonly program: string;
+import * as cp from "child_process";
+import * as vscode from "vscode";
+import { DebugSourceBreakpoint } from "./breakpoints";
+import {
+	createRuntimeLaunchSpec,
+	MantraResolvedDebugConfiguration,
+	normalizeResolvedDebugConfiguration,
+} from "./launch";
+
+interface RuntimeStopLocation {
+	file?: string;
+	line?: number;
+	column?: number;
 }
 
-export function createDebugAdapterOptions(
-	program: string
-): MantraDebugAdapterOptions {
-	return { program };
+interface RuntimeStopState {
+	reason: string;
+	message?: string;
+	location?: RuntimeStopLocation;
+}
+
+interface ProtocolRequest {
+	seq: number;
+	type: "request";
+	command: string;
+	arguments?: unknown;
+}
+
+export class MantraDebugAdapterDescriptorFactory
+	implements vscode.DebugAdapterDescriptorFactory, vscode.Disposable
+{
+	private readonly adapters = new Set<MantraInlineDebugAdapter>();
+
+	createDebugAdapterDescriptor(
+		session: vscode.DebugSession
+	): vscode.ProviderResult<vscode.DebugAdapterDescriptor> {
+		const adapter = new MantraInlineDebugAdapter(session);
+		this.adapters.add(adapter);
+		adapter.onDisposed(() => {
+			this.adapters.delete(adapter);
+		});
+		return new vscode.DebugAdapterInlineImplementation(adapter);
+	}
+
+	dispose(): void {
+		for (const adapter of this.adapters) {
+			adapter.dispose();
+		}
+		this.adapters.clear();
+	}
+}
+
+class MantraInlineDebugAdapter implements vscode.DebugAdapter {
+	private readonly outputEmitter = new vscode.EventEmitter<any>();
+	private readonly disposeEmitter = new vscode.EventEmitter<void>();
+	private readonly sourceBreakpointsByPath = new Map<string, DebugSourceBreakpoint[]>();
+	private readonly variableScopes = new Map<number, Record<string, string>>();
+
+	private sequence = 1;
+	private breakpointId = 1;
+	private threadId = 1;
+	private runtime?: cp.ChildProcessWithoutNullStreams;
+	private launchConfig?: MantraResolvedDebugConfiguration;
+	private stdoutRemainder = "";
+	private stderrRemainder = "";
+	private terminated = false;
+	private stopState: RuntimeStopState | undefined;
+
+	constructor(private readonly session: vscode.DebugSession) {}
+
+	readonly onDidSendMessage: vscode.Event<any> = this.outputEmitter.event;
+
+	onDisposed(listener: () => void): vscode.Disposable {
+		return this.disposeEmitter.event(listener);
+	}
+
+	handleMessage(message: unknown): void {
+		if (!this.isRequestMessage(message)) {
+			return;
+		}
+
+		switch (message.command) {
+			case "initialize":
+				this.handleInitialize(message);
+				break;
+			case "launch":
+				this.handleLaunch(message);
+				break;
+			case "setBreakpoints":
+				this.handleSetBreakpoints(message);
+				break;
+			case "setExceptionBreakpoints":
+				this.sendResponse(message, {});
+				break;
+			case "configurationDone":
+				this.handleConfigurationDone(message);
+				break;
+			case "threads":
+				this.sendResponse(message, {
+					threads: [{ id: this.threadId, name: "main" }],
+				});
+				break;
+			case "stackTrace":
+				this.handleStackTrace(message);
+				break;
+			case "scopes":
+				this.handleScopes(message);
+				break;
+			case "variables":
+				this.handleVariables(message);
+				break;
+			case "continue":
+				this.handleContinue(message);
+				break;
+			case "pause":
+				this.sendResponse(
+					message,
+					{},
+					false,
+					"Pause is not supported by the current mantra debugger runtime."
+				);
+				break;
+			case "next":
+			case "stepIn":
+			case "stepOut":
+				this.sendResponse(
+					message,
+					{},
+					false,
+					"Step controls are not yet supported by the current mantra runtime."
+				);
+				break;
+			case "disconnect":
+			case "terminate":
+				this.stopRuntime();
+				this.sendResponse(message, {});
+				break;
+			default:
+				this.sendResponse(
+					message,
+					{},
+					false,
+					`Unsupported request: ${message.command}`
+				);
+				break;
+		}
+	}
+
+	dispose(): void {
+		this.stopRuntime();
+		this.outputEmitter.dispose();
+		this.disposeEmitter.fire();
+		this.disposeEmitter.dispose();
+	}
+
+	private handleInitialize(request: ProtocolRequest): void {
+		this.sendResponse(request, {
+			supportsConfigurationDoneRequest: true,
+			supportsTerminateRequest: true,
+			supportsRestartRequest: false,
+			supportsEvaluateForHovers: false,
+			supportsStepInTargetsRequest: false,
+			supportsCompletionsRequest: false,
+		});
+		this.sendEvent("initialized");
+	}
+
+	private handleLaunch(request: ProtocolRequest): void {
+		const workspacePath = this.session.workspaceFolder?.uri.fsPath;
+		this.launchConfig = normalizeResolvedDebugConfiguration(
+			(request.arguments as Partial<MantraResolvedDebugConfiguration> | undefined) ??
+				{},
+			workspacePath
+		);
+		this.sendResponse(request, {});
+	}
+
+	private handleSetBreakpoints(request: ProtocolRequest): void {
+		const args = (request.arguments as
+			| {
+					source?: { path?: string };
+					breakpoints?: Array<{ line?: number; column?: number }>;
+			  }
+			| undefined) ?? { breakpoints: [] };
+		const sourcePath = args.source?.path;
+		const incoming = args.breakpoints ?? [];
+		const result: Array<{
+			id: number;
+			verified: boolean;
+			line?: number;
+			column?: number;
+		}> = [];
+
+		if (typeof sourcePath === "string" && sourcePath.trim() !== "") {
+			const normalized: DebugSourceBreakpoint[] = [];
+			for (const bp of incoming) {
+				const line = this.normalizePositiveInteger(bp.line);
+				if (line === undefined) {
+					continue;
+				}
+				const column = this.normalizePositiveInteger(bp.column);
+				normalized.push({
+					path: sourcePath,
+					line,
+					column,
+					enabled: true,
+				});
+				result.push({
+					id: this.breakpointId++,
+					verified: true,
+					line,
+					column,
+				});
+			}
+			this.sourceBreakpointsByPath.set(sourcePath, normalized);
+		}
+
+		this.sendResponse(request, { breakpoints: result });
+	}
+
+	private handleConfigurationDone(request: ProtocolRequest): void {
+		if (this.launchConfig === undefined) {
+			this.sendResponse(
+				request,
+				{},
+				false,
+				"Launch request was not received before configurationDone."
+			);
+			return;
+		}
+
+		try {
+			this.startRuntime(this.launchConfig);
+			this.sendResponse(request, {});
+		} catch (error) {
+			const message =
+				error instanceof Error ? error.message : "Failed to launch mantra runtime";
+			this.sendResponse(request, {}, false, message);
+			this.sendEvent("terminated");
+		}
+	}
+
+	private handleStackTrace(request: ProtocolRequest): void {
+		const frame = this.createTopStackFrame();
+		this.sendResponse(request, {
+			stackFrames: [frame],
+			totalFrames: 1,
+		});
+	}
+
+	private handleScopes(request: ProtocolRequest): void {
+		const scopeRef = this.createScopeVariables({
+			pauseReason: this.stopState?.reason ?? "running",
+			pauseMessage: this.stopState?.message ?? "",
+			program: this.launchConfig?.program ?? "",
+			file: this.launchConfig?.file ?? "",
+		});
+		this.sendResponse(request, {
+			scopes: [
+				{
+					name: "Runtime",
+					variablesReference: scopeRef,
+					expensive: false,
+				},
+			],
+		});
+	}
+
+	private handleVariables(request: ProtocolRequest): void {
+		const args = (request.arguments as { variablesReference?: number } | undefined) ?? {};
+		const ref = args.variablesReference ?? 0;
+		const vars = this.variableScopes.get(ref);
+		if (vars === undefined) {
+			this.sendResponse(request, { variables: [] });
+			return;
+		}
+		this.sendResponse(request, {
+			variables: Object.entries(vars).map(([name, value]) => ({
+				name,
+				value,
+				variablesReference: 0,
+			})),
+		});
+	}
+
+	private handleContinue(request: ProtocolRequest): void {
+		if (this.runtime === undefined || !this.runtime.stdin.writable) {
+			this.sendResponse(request, {}, false, "Debugger runtime is not active.");
+			return;
+		}
+
+		this.runtime.stdin.write("continue\n");
+		this.sendResponse(request, {
+			allThreadsContinued: true,
+		});
+		this.sendEvent("continued", {
+			threadId: this.threadId,
+			allThreadsContinued: true,
+		});
+	}
+
+	private startRuntime(config: MantraResolvedDebugConfiguration): void {
+		this.stopRuntime();
+		const sourceBreakpoints = this.getAllSourceBreakpoints();
+		const launchSpec = createRuntimeLaunchSpec(config, sourceBreakpoints);
+		const child = cp.spawn(launchSpec.program, launchSpec.args, {
+			cwd: launchSpec.cwd,
+			env: launchSpec.env,
+			shell: false,
+			windowsHide: true,
+		});
+		this.runtime = child;
+		this.terminated = false;
+		this.stopState = undefined;
+		this.stdoutRemainder = "";
+		this.stderrRemainder = "";
+
+		this.sendEvent("thread", {
+			reason: "started",
+			threadId: this.threadId,
+		});
+
+		child.stdout.on("data", (chunk: Buffer) => {
+			this.handleRuntimeChunk(chunk.toString(), "stdout");
+		});
+		child.stderr.on("data", (chunk: Buffer) => {
+			this.handleRuntimeChunk(chunk.toString(), "stderr");
+		});
+		child.on("error", (error: Error) => {
+			this.sendEvent("output", {
+				category: "stderr",
+				output: `Failed to launch mantra debugger runtime: ${error.message}\n`,
+			});
+		});
+		child.on("close", (code: number | null) => {
+			this.runtime = undefined;
+			this.stdoutRemainder = "";
+			this.stderrRemainder = "";
+			this.sendTerminated(code ?? 0);
+		});
+	}
+
+	private stopRuntime(): void {
+		if (this.runtime !== undefined) {
+			this.runtime.kill();
+			this.runtime = undefined;
+		}
+	}
+
+	private handleRuntimeChunk(chunk: string, channel: "stdout" | "stderr"): void {
+		const remainder = channel === "stdout" ? this.stdoutRemainder : this.stderrRemainder;
+		const combined = remainder + chunk;
+		const parts = combined.split(/\r?\n/);
+		const tail = parts.pop() ?? "";
+
+		for (const line of parts) {
+			this.processRuntimeLine(line, channel);
+		}
+
+		if (channel === "stdout") {
+			this.stdoutRemainder = tail;
+		} else {
+			this.stderrRemainder = tail;
+		}
+	}
+
+	private processRuntimeLine(line: string, channel: "stdout" | "stderr"): void {
+		this.sendEvent("output", {
+			category: channel,
+			output: `${line}\n`,
+		});
+
+		const pauseMatch = line.match(/^Debugger paused:\s*(.+)$/i);
+		if (pauseMatch !== null) {
+			const reasonText = pauseMatch[1].trim().toLowerCase();
+			const reason =
+				reasonText === "breakpoint"
+					? "breakpoint"
+					: reasonText === "exception"
+						? "exception"
+						: "pause";
+			this.stopState = {
+				reason,
+				message: pauseMatch[1].trim(),
+			};
+			this.sendEvent("stopped", {
+				reason,
+				description: pauseMatch[1].trim(),
+				threadId: this.threadId,
+				allThreadsStopped: true,
+			});
+			return;
+		}
+
+		const breakpointMatch = line.match(/^Breakpoint hit:\s*source\s+(.+)$/i);
+		if (breakpointMatch !== null) {
+			const location = this.parseSourceSpec(breakpointMatch[1].trim());
+			if (this.stopState === undefined) {
+				this.stopState = {
+					reason: "breakpoint",
+					message: breakpointMatch[1].trim(),
+					location,
+				};
+			} else {
+				this.stopState = {
+					...this.stopState,
+					location,
+				};
+			}
+		}
+	}
+
+	private parseSourceSpec(value: string): RuntimeStopLocation | undefined {
+		let spec = value.trim();
+		if (spec.startsWith("*")) {
+			spec = spec.slice(1);
+		}
+
+		const full = spec.match(/^(.*):(\d+):(\d+)$/);
+		if (full !== null) {
+			return {
+				file: full[1],
+				line: this.normalizePositiveInteger(Number.parseInt(full[2], 10)),
+				column: this.normalizePositiveInteger(Number.parseInt(full[3], 10)),
+			};
+		}
+		const fileLine = spec.match(/^(.*):(\d+)$/);
+		if (fileLine !== null) {
+			return {
+				file: fileLine[1],
+				line: this.normalizePositiveInteger(Number.parseInt(fileLine[2], 10)),
+				column: 1,
+			};
+		}
+		const lineOnly = this.normalizePositiveInteger(Number.parseInt(spec, 10));
+		if (lineOnly !== undefined) {
+			return {
+				file: this.launchConfig?.file,
+				line: lineOnly,
+				column: 1,
+			};
+		}
+		return undefined;
+	}
+
+	private createTopStackFrame(): Record<string, unknown> {
+		const location = this.stopState?.location;
+		const filePath = location?.file ?? this.launchConfig?.file;
+		const line = location?.line ?? 1;
+		const column = location?.column ?? 1;
+
+		const frame: Record<string, unknown> = {
+			id: 1,
+			name: this.stopState?.message ?? "Mantra",
+			line,
+			column,
+		};
+		if (filePath !== undefined && filePath !== "") {
+			frame.source = {
+				name: filePath.split(/[\\/]/).pop(),
+				path: filePath,
+			};
+		}
+		return frame;
+	}
+
+	private createScopeVariables(values: Record<string, string>): number {
+		const reference = this.variableScopes.size + 1;
+		this.variableScopes.set(reference, values);
+		return reference;
+	}
+
+	private sendResponse(
+		request: ProtocolRequest,
+		body: unknown,
+		success = true,
+		message?: string
+	): void {
+		const response: Record<string, unknown> = {
+			seq: this.nextSequence(),
+			type: "response",
+			request_seq: request.seq,
+			command: request.command,
+			success,
+			body,
+		};
+		if (message !== undefined) {
+			response.message = message;
+		}
+		this.outputEmitter.fire(response);
+	}
+
+	private sendEvent(event: string, body?: unknown): void {
+		const payload: Record<string, unknown> = {
+			seq: this.nextSequence(),
+			type: "event",
+			event,
+		};
+		if (body !== undefined) {
+			payload.body = body;
+		}
+		this.outputEmitter.fire(payload);
+	}
+
+	private sendTerminated(exitCode: number): void {
+		if (this.terminated) {
+			return;
+		}
+		this.terminated = true;
+		this.sendEvent("thread", {
+			reason: "exited",
+			threadId: this.threadId,
+		});
+		this.sendEvent("exited", { exitCode });
+		this.sendEvent("terminated");
+	}
+
+	private getAllSourceBreakpoints(): DebugSourceBreakpoint[] {
+		const merged: DebugSourceBreakpoint[] = [];
+		for (const list of this.sourceBreakpointsByPath.values()) {
+			merged.push(...list);
+		}
+		return merged;
+	}
+
+	private normalizePositiveInteger(value: unknown): number | undefined {
+		if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+			return undefined;
+		}
+		return value;
+	}
+
+	private isRequestMessage(message: unknown): message is ProtocolRequest {
+		if (typeof message !== "object" || message === null) {
+			return false;
+		}
+		const candidate = message as {
+			type?: unknown;
+			command?: unknown;
+			seq?: unknown;
+		};
+		return (
+			candidate.type === "request" &&
+			typeof candidate.command === "string" &&
+			typeof candidate.seq === "number"
+		);
+	}
+
+	private nextSequence(): number {
+		const seq = this.sequence;
+		this.sequence += 1;
+		return seq;
+	}
 }

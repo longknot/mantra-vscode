@@ -10,6 +10,7 @@ import {
 	registerRunTestsFilterCurrentCaseCommand,
 } from "./testRunner";
 import { registerDiagnostics } from "./diagnostics";
+import { MantraDebugAdapterDescriptorFactory } from "./debug/adapter";
 import { MantraDebugConfigurationProvider } from "./debug/configurationProvider";
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -20,10 +21,18 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(registerRunTestsAllCommand());
 	context.subscriptions.push(registerRunTestsFilterCurrentCaseCommand());
 	context.subscriptions.push(registerDiagnostics());
+	const debugAdapterFactory = new MantraDebugAdapterDescriptorFactory();
+	context.subscriptions.push(debugAdapterFactory);
 	context.subscriptions.push(
 		vscode.debug.registerDebugConfigurationProvider(
 			"mantra",
 			new MantraDebugConfigurationProvider()
+		)
+	);
+	context.subscriptions.push(
+		vscode.debug.registerDebugAdapterDescriptorFactory(
+			"mantra",
+			debugAdapterFactory
 		)
 	);
 }

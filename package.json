@@ -18,6 +18,7 @@
   ],
   "activationEvents": [
     "onLanguage:mantra",
+    "onDebugResolve:mantra",
     "onCommand:mantra.runFile",
     "onCommand:mantra.runSelection",
     "onCommand:mantra.runFileRaw",
@@ -76,6 +77,60 @@
                 "default": "${file}",
                 "description": "Mantra source file to run."
               },
+              "cwd": {
+                "type": "string",
+                "default": "${workspaceFolder}",
+                "description": "Working directory for the runtime process."
+              },
+              "raw": {
+                "type": "boolean",
+                "default": false,
+                "description": "Enable --raw output mode."
+              },
+              "debugIR": {
+                "type": "boolean",
+                "default": false,
+                "description": "Enable --debug-ir output."
+              },
+              "postmortem": {
+                "type": "boolean",
+                "default": false,
+                "description": "Enable --debugger-postmortem mode."
+              },
+              "eventLog": {
+                "type": "string",
+                "default": "off",
+                "enum": [
+                  "off",
+                  "diag",
+                  "trace",
+                  "json",
+                  "text",
+                  "diag,json",
+                  "trace,json"
+                ],
+                "description": "Runtime event log mode."
+              },
+              "beamWidth": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Override inference beam width."
+              },
+              "congruenceBudget": {
+                "type": "integer",
+                "minimum": -1,
+                "description": "Override congruence expansion budget (-1 for unlimited)."
+              },
+              "headDispatch": {
+                "type": "boolean",
+                "default": true,
+                "description": "Enable head-dispatch rule selection."
+              },
+              "backtracking": {
+                "type": "boolean",
+                "default": false,
+                "description": "Enable matcher backtracking."
+              },
               "args": {
                 "type": "array",
                 "items": {
@@ -83,6 +138,45 @@
                 },
                 "default": [],
                 "description": "Additional CLI arguments."
+              },
+              "env": {
+                "type": "object",
+                "default": {},
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables passed to the runtime process."
+              },
+              "semanticBreakpoints": {
+                "type": "object",
+                "default": {},
+                "properties": {
+                  "callable": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "statement": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "rule": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "inference": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "Semantic debugger breakpoints mapped to mantra --break-* flags."
               }
             }
           }
@@ -93,7 +187,9 @@
             "request": "launch",
             "name": "Mantra: Debug Current File",
             "program": "${workspaceFolder}/bin/mantra",
-            "file": "${file}"
+            "file": "${file}",
+            "cwd": "${workspaceFolder}",
+            "eventLog": "off"
           }
         ]
       }
@@ -159,6 +255,17 @@
           },
           "default": [],
           "description": "Default CLI arguments passed to every Mantra run command."
+        },
+        "mantra.diagnostics.enableOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable running the Mantra runtime on file save and publishing parsed diagnostics."
+        },
+        "mantra.diagnostics.debounceMs": {
+          "type": "number",
+          "default": 250,
+          "minimum": 0,
+          "description": "Debounce delay in milliseconds before diagnostics run after save."
         },
         "mantra.tests.command": {
           "type": "string",
