@@ -2,6 +2,14 @@ import * as cp from "child_process";
 import * as vscode from "vscode";
 import { DebugSourceBreakpoint } from "./breakpoints";
 import {
+	buildInspectChildrenCommand,
+	buildLazyInspectVariables,
+	LazyInspectDomain,
+	LazyInspectScopeDescriptor,
+	RuntimeInspectChildrenSnapshot,
+	ScopeVariable,
+} from "./inspectTree";
+import {
 	createRuntimeLaunchSpec,
 	MantraResolvedDebugConfiguration,
 	normalizeResolvedDebugConfiguration,
@@ -17,12 +25,6 @@ interface RuntimeStopState {
 	reason: string;
 	message?: string;
 	location?: RuntimeStopLocation;
-}
-
-interface ScopeVariable {
-	name: string;
-	value: string;
-	variablesReference?: number;
 }
 
 interface InspectVariableRef {
@@ -44,6 +46,25 @@ interface RuntimeInspectSnapshot {
 	events: string[];
 	eventsCount?: number;
 	eventsTruncated?: number;
+}
+
+interface StaticVariableScopeEntry {
+	kind: "static";
+	values: ScopeVariable[];
+}
+
+interface LazyVariableScopeEntry {
+	kind: "lazy";
+	descriptor: LazyInspectScopeDescriptor;
+}
+
+type VariableScopeEntry = StaticVariableScopeEntry | LazyVariableScopeEntry;
+
+interface PendingLazyVariablesRequest {
+	request: ProtocolRequest;
+	reference: number;
+	descriptor: LazyInspectScopeDescriptor;
+	sawLegacySnapshot: boolean;
 }
 
 interface ProtocolRequest {
@@ -81,10 +102,12 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	private readonly outputEmitter = new vscode.EventEmitter<any>();
 	private readonly disposeEmitter = new vscode.EventEmitter<void>();
 	private readonly sourceBreakpointsByPath = new Map<string, DebugSourceBreakpoint[]>();
-	private readonly variableScopes = new Map<number, ScopeVariable[]>();
+	private readonly variableScopes = new Map<number, VariableScopeEntry>();
+	private readonly inspectChildrenQueue: PendingLazyVariablesRequest[] = [];
 
 	private sequence = 1;
 	private breakpointId = 1;
+	private nextVariableReference = 1;
 	private threadId = 1;
 	private runtime?: cp.ChildProcessWithoutNullStreams;
 	private launchConfig?: MantraResolvedDebugConfiguration;
@@ -96,6 +119,9 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	private inspectCapture: RuntimeInspectSnapshot | undefined;
 	private inspectRequestInFlight = false;
 	private inspectSupported = true;
+	private inspectTreeSupported = true;
+	private inspectChildrenCapture: RuntimeInspectChildrenSnapshot | undefined;
+	private inspectChildrenRequestActive: PendingLazyVariablesRequest | undefined;
 
 	constructor(private readonly session: vscode.DebugSession) {}
 
@@ -309,7 +335,7 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			expensive: boolean;
 		}> = [];
 
-		const runtimeScopeRef = this.createScopeVariablesFromRecord({
+		const runtimeScopeRef = this.createStaticScopeVariablesFromRecord({
 			pauseReason: this.stopState?.reason ?? "running",
 			pauseMessage: this.stopState?.message ?? "",
 			program: this.launchConfig?.program ?? "",
@@ -332,42 +358,77 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			if (Object.keys(inspect.frame).length > 0) {
 				scopes.push({
 					name: "Frame",
-					variablesReference: this.createScopeVariablesFromRecord(inspect.frame),
+					variablesReference: this.createStaticScopeVariablesFromRecord(
+						inspect.frame
+					),
 					expensive: false,
 				});
 			}
 			if (Object.keys(inspect.context).length > 0) {
 				scopes.push({
 					name: "Context",
-					variablesReference: this.createScopeVariablesFromRecord(inspect.context),
+					variablesReference: this.createStaticScopeVariablesFromRecord(
+						inspect.context
+					),
+					expensive: false,
+				});
+			}
+			if (this.inspectTreeSupported) {
+				scopes.push({
+					name: "Variables",
+					variablesReference: this.createLazyScopeVariables({
+						domain: "vars",
+						path: "",
+						hasChildren: true,
+						fallbackVariables: this.buildInspectListScopeEntries(
+							inspect.variables,
+							inspect.variablesCount,
+							inspect.variablesTruncated
+						),
+					}),
+					expensive: false,
+				});
+				scopes.push({
+					name: "Settings",
+					variablesReference: this.createLazyScopeVariables({
+						domain: "settings",
+						path: "",
+						hasChildren: true,
+						fallbackVariables: this.buildInspectListScopeEntries(
+							inspect.settings,
+							inspect.settingsCount,
+							inspect.settingsTruncated
+						),
+					}),
+					expensive: false,
+				});
+			} else {
+				scopes.push({
+					name: "Variables",
+					variablesReference: this.createStaticScopeVariables(
+						this.buildInspectListScopeEntries(
+							inspect.variables,
+							inspect.variablesCount,
+							inspect.variablesTruncated
+						)
+					),
+					expensive: false,
+				});
+				scopes.push({
+					name: "Settings",
+					variablesReference: this.createStaticScopeVariables(
+						this.buildInspectListScopeEntries(
+							inspect.settings,
+							inspect.settingsCount,
+							inspect.settingsTruncated
+						)
+					),
 					expensive: false,
 				});
 			}
 			scopes.push({
-				name: "Variables",
-				variablesReference: this.createScopeVariables(
-					this.buildInspectListScopeEntries(
-						inspect.variables,
-						inspect.variablesCount,
-						inspect.variablesTruncated
-					)
-				),
-				expensive: false,
-			});
-			scopes.push({
-				name: "Settings",
-				variablesReference: this.createScopeVariables(
-					this.buildInspectListScopeEntries(
-						inspect.settings,
-						inspect.settingsCount,
-						inspect.settingsTruncated
-					)
-				),
-				expensive: false,
-			});
-			scopes.push({
 				name: "Events",
-				variablesReference: this.createScopeVariables(
+				variablesReference: this.createStaticScopeVariables(
 					this.buildInspectEventScopeEntries(
 						inspect.events,
 						inspect.eventsCount,
@@ -384,18 +445,16 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	private handleVariables(request: ProtocolRequest): void {
 		const args = (request.arguments as { variablesReference?: number } | undefined) ?? {};
 		const ref = args.variablesReference ?? 0;
-		const vars = this.variableScopes.get(ref);
-		if (vars === undefined) {
+		const entry = this.variableScopes.get(ref);
+		if (entry === undefined) {
 			this.sendResponse(request, { variables: [] });
 			return;
 		}
-		this.sendResponse(request, {
-			variables: vars.map((variable) => ({
-				name: variable.name,
-				value: variable.value,
-				variablesReference: variable.variablesReference ?? 0,
-			})),
-		});
+		if (entry.kind === "static") {
+			this.sendVariablesResponse(request, entry.values);
+			return;
+		}
+		this.enqueueLazyVariablesRequest(request, ref, entry.descriptor);
 	}
 
 	private handleContinue(request: ProtocolRequest): void {
@@ -406,9 +465,7 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 
 		this.runtime.stdin.write("continue\n");
 		this.stopState = undefined;
-		this.inspectSnapshot = undefined;
-		this.inspectCapture = undefined;
-		this.inspectRequestInFlight = false;
+		this.resetInspectState();
 		this.sendResponse(request, {
 			allThreadsContinued: true,
 		});
@@ -431,10 +488,9 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		this.runtime = child;
 		this.terminated = false;
 		this.stopState = undefined;
-		this.inspectSnapshot = undefined;
-		this.inspectCapture = undefined;
-		this.inspectRequestInFlight = false;
+		this.resetInspectState();
 		this.inspectSupported = true;
+		this.inspectTreeSupported = true;
 		this.stdoutRemainder = "";
 		this.stderrRemainder = "";
 
@@ -468,9 +524,7 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			this.runtime.kill();
 			this.runtime = undefined;
 		}
-		this.inspectSnapshot = undefined;
-		this.inspectCapture = undefined;
-		this.inspectRequestInFlight = false;
+		this.resetInspectState();
 	}
 
 	private handleRuntimeChunk(chunk: string, channel: "stdout" | "stderr"): void {
@@ -491,6 +545,10 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 	}
 
 	private processRuntimeLine(line: string, channel: "stdout" | "stderr"): void {
+		if (this.tryProcessInspectChildrenLine(line)) {
+			return;
+		}
+
 		if (this.tryProcessInspectLine(line)) {
 			return;
 		}
@@ -504,6 +562,16 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		if (inspectUnsupportedMatch !== null) {
 			this.inspectSupported = false;
 			this.inspectRequestInFlight = false;
+			if (this.inspectChildrenRequestActive !== undefined) {
+				this.resolveLazyVariablesFallback();
+			}
+		}
+
+		if (
+			this.inspectChildrenRequestActive !== undefined &&
+			line.startsWith("Usage: inspect ")
+		) {
+			this.resolveLazyVariablesFallback();
 		}
 
 		const pauseMatch = line.match(/^Debugger paused:\s*(.+)$/i);
@@ -525,8 +593,10 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 				threadId: this.threadId,
 				allThreadsStopped: true,
 			});
+			this.clearVariableScopes();
 			this.inspectSnapshot = undefined;
 			this.inspectCapture = undefined;
+			this.inspectChildrenCapture = undefined;
 			this.requestInspectSnapshot();
 			return;
 		}
@@ -603,13 +673,23 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		return frame;
 	}
 
-	private createScopeVariables(values: ScopeVariable[]): number {
-		const reference = this.variableScopes.size + 1;
-		this.variableScopes.set(reference, values);
+	private clearVariableScopes(): void {
+		this.variableScopes.clear();
+		this.nextVariableReference = 1;
+	}
+
+	private createStaticScopeVariables(values: ScopeVariable[]): number {
+		const reference = this.nextVariableReference++;
+		this.variableScopes.set(reference, {
+			kind: "static",
+			values,
+		});
 		return reference;
 	}
 
-	private createScopeVariablesFromRecord(values: Record<string, string>): number {
+	private createStaticScopeVariablesFromRecord(
+		values: Record<string, string>
+	): number {
 		const variables: ScopeVariable[] = [];
 		for (const [name, value] of Object.entries(values)) {
 			variables.push({
@@ -618,7 +698,31 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 				variablesReference: 0,
 			});
 		}
-		return this.createScopeVariables(variables);
+		return this.createStaticScopeVariables(variables);
+	}
+
+	private createLazyScopeVariables(
+		descriptor: LazyInspectScopeDescriptor
+	): number {
+		const reference = this.nextVariableReference++;
+		this.variableScopes.set(reference, {
+			kind: "lazy",
+			descriptor,
+		});
+		return reference;
+	}
+
+	private sendVariablesResponse(
+		request: ProtocolRequest,
+		variables: readonly ScopeVariable[]
+	): void {
+		this.sendResponse(request, {
+			variables: variables.map((variable) => ({
+				name: variable.name,
+				value: variable.value,
+				variablesReference: variable.variablesReference ?? 0,
+			})),
+		});
 	}
 
 	private buildInspectListScopeEntries(
@@ -681,6 +785,122 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 		return variables;
 	}
 
+	private resetInspectState(): void {
+		this.inspectSnapshot = undefined;
+		this.inspectCapture = undefined;
+		this.inspectRequestInFlight = false;
+		this.inspectChildrenCapture = undefined;
+		this.flushPendingLazyVariablesRequests();
+		this.clearVariableScopes();
+	}
+
+	private flushPendingLazyVariablesRequests(): void {
+		if (this.inspectChildrenRequestActive !== undefined) {
+			this.sendVariablesResponse(this.inspectChildrenRequestActive.request, []);
+			this.inspectChildrenRequestActive = undefined;
+		}
+		while (this.inspectChildrenQueue.length > 0) {
+			const pending = this.inspectChildrenQueue.shift();
+			if (pending !== undefined) {
+				this.sendVariablesResponse(pending.request, []);
+			}
+		}
+	}
+
+	private enqueueLazyVariablesRequest(
+		request: ProtocolRequest,
+		reference: number,
+		descriptor: LazyInspectScopeDescriptor
+	): void {
+		if (!this.inspectTreeSupported) {
+			this.sendVariablesResponse(request, descriptor.fallbackVariables ?? []);
+			return;
+		}
+		if (this.runtime === undefined || !this.runtime.stdin.writable) {
+			this.sendVariablesResponse(request, descriptor.fallbackVariables ?? []);
+			return;
+		}
+		this.inspectChildrenQueue.push({
+			request,
+			reference,
+			descriptor,
+			sawLegacySnapshot: false,
+		});
+		this.pumpLazyVariablesRequests();
+	}
+
+	private pumpLazyVariablesRequests(): void {
+		if (this.inspectChildrenRequestActive !== undefined) {
+			return;
+		}
+		if (this.runtime === undefined || !this.runtime.stdin.writable) {
+			return;
+		}
+		const pending = this.inspectChildrenQueue.shift();
+		if (pending === undefined) {
+			return;
+		}
+		this.inspectChildrenRequestActive = pending;
+		this.inspectChildrenCapture = undefined;
+		this.runtime.stdin.write(
+			`${buildInspectChildrenCommand(
+				pending.descriptor.domain,
+				pending.descriptor.path
+			)}\n`
+		);
+	}
+
+	private completeLazyVariablesRequest(variables: ScopeVariable[]): void {
+		const pending = this.inspectChildrenRequestActive;
+		if (pending === undefined) {
+			return;
+		}
+		this.variableScopes.set(pending.reference, {
+			kind: "static",
+			values: variables,
+		});
+		this.inspectChildrenCapture = undefined;
+		this.inspectChildrenRequestActive = undefined;
+		this.sendVariablesResponse(pending.request, variables);
+		this.pumpLazyVariablesRequests();
+	}
+
+	private resolveLazyVariablesFallback(): void {
+		const pending = this.inspectChildrenRequestActive;
+		if (pending === undefined) {
+			return;
+		}
+		this.inspectTreeSupported = false;
+		this.completeLazyVariablesRequest(pending.descriptor.fallbackVariables ?? []);
+	}
+
+	private parseInspectBoolean(value: string): boolean | undefined {
+		if (value === "1") {
+			return true;
+		}
+		if (value === "0") {
+			return false;
+		}
+		return undefined;
+	}
+
+	private parseInspectReference(value: string): number | undefined {
+		const parsed = this.parseInteger(value);
+		if (parsed === undefined || parsed < 0) {
+			return undefined;
+		}
+		return parsed;
+	}
+
+	private parseLazyInspectDomain(
+		value: string
+	): LazyInspectDomain | undefined {
+		if (value === "vars" || value === "settings") {
+			return value;
+		}
+		return undefined;
+	}
+
 	private requestInspectSnapshot(): void {
 		if (!this.inspectSupported || this.inspectRequestInFlight) {
 			return;
@@ -704,6 +924,10 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 
 		const section = parts[1];
 		if (section === "begin") {
+			if (this.inspectChildrenRequestActive !== undefined) {
+				this.inspectChildrenRequestActive.sawLegacySnapshot = true;
+				this.inspectTreeSupported = false;
+			}
 			this.inspectCapture = {
 				frame: {},
 				context: {},
@@ -720,6 +944,12 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 				this.inspectCapture = undefined;
 			}
 			this.inspectRequestInFlight = false;
+			if (
+				this.inspectChildrenRequestActive !== undefined &&
+				this.inspectChildrenRequestActive.sawLegacySnapshot
+			) {
+				this.resolveLazyVariablesFallback();
+			}
 			return true;
 		}
 
@@ -807,6 +1037,110 @@ class MantraInlineDebugAdapter implements vscode.DebugAdapter {
 			case "event":
 				if (parts.length >= 3) {
 					this.inspectCapture.events.push(this.joinInspectValue(parts, 2));
+				}
+				return true;
+		}
+
+		return true;
+	}
+
+	private tryProcessInspectChildrenLine(line: string): boolean {
+		if (!line.startsWith("@inspect-children\t")) {
+			return false;
+		}
+
+		const parts = line.split("\t");
+		if (parts.length < 2) {
+			return true;
+		}
+
+		const section = parts[1];
+		if (section === "begin") {
+			this.inspectChildrenCapture = {
+				children: [],
+			};
+			return true;
+		}
+
+		if (section === "end") {
+			const pending = this.inspectChildrenRequestActive;
+			const capture = this.inspectChildrenCapture;
+			if (pending !== undefined) {
+				const snapshot: RuntimeInspectChildrenSnapshot = {
+					children: capture?.children ?? [],
+					domain: capture?.domain ?? pending.descriptor.domain,
+					query: capture?.query ?? pending.descriptor.path,
+					resolvedPath:
+						capture?.resolvedPath ?? pending.descriptor.resolvedPath,
+					present: capture?.present,
+					ref: capture?.ref,
+					hasChildren: capture?.hasChildren,
+					preview: capture?.preview ?? pending.descriptor.preview,
+					count: capture?.count,
+				};
+				this.completeLazyVariablesRequest(
+					buildLazyInspectVariables(snapshot, (descriptor) =>
+						this.createLazyScopeVariables(descriptor)
+					)
+				);
+			}
+			this.inspectChildrenCapture = undefined;
+			return true;
+		}
+
+		if (this.inspectChildrenCapture === undefined) {
+			return true;
+		}
+
+		switch (section) {
+			case "domain": {
+				const domain = this.parseLazyInspectDomain(this.joinInspectValue(parts, 2));
+				if (domain !== undefined) {
+					this.inspectChildrenCapture.domain = domain;
+				}
+				return true;
+			}
+			case "query":
+				this.inspectChildrenCapture.query = this.joinInspectValue(parts, 2);
+				return true;
+			case "resolved":
+				this.inspectChildrenCapture.resolvedPath = this.joinInspectValue(parts, 2);
+				return true;
+			case "present":
+				this.inspectChildrenCapture.present = this.parseInspectBoolean(
+					this.joinInspectValue(parts, 2)
+				);
+				return true;
+			case "ref":
+				this.inspectChildrenCapture.ref = this.parseInspectReference(
+					this.joinInspectValue(parts, 2)
+				);
+				return true;
+			case "has-children":
+				this.inspectChildrenCapture.hasChildren = this.parseInspectBoolean(
+					this.joinInspectValue(parts, 2)
+				);
+				return true;
+			case "preview":
+				this.inspectChildrenCapture.preview = this.joinInspectValue(parts, 2);
+				return true;
+			case "count": {
+				const count = this.parseNonNegativeInteger(this.joinInspectValue(parts, 2));
+				if (count !== undefined) {
+					this.inspectChildrenCapture.count = count;
+				}
+				return true;
+			}
+			case "child":
+				if (parts.length >= 7) {
+					this.inspectChildrenCapture.children.push({
+						segment: parts[2],
+						path: parts[3],
+						resolvedPath: parts[4] === "" ? undefined : parts[4],
+						ref: this.parseInspectReference(parts[5]),
+						hasChildren: this.parseInspectBoolean(parts[6]) === true,
+						preview: this.joinInspectValue(parts, 7),
+					});
 				}
 				return true;
 		}

@@ -30,19 +30,19 @@ Implemented in this scaffold:
   - runtime launch via inline adapter (`--debugger-cli` plus mapped flags)
   - source + semantic breakpoint flags passed through (`--break-*`)
   - output forwarding and paused/terminated event mapping
-  - Variables view scopes from runtime inspect snapshot:
+  - Variables view scopes from runtime inspect snapshot and lazy trie inspection:
     - `Runtime`
     - `Frame`
     - `Context`
-    - `Variables` (name -> node ref)
-    - `Settings` (`mantra.*` refs)
+    - `Variables` (click-expandable trie paths)
+    - `Settings` (`mantra.*` click-expandable trie paths)
     - `Events` (recent debugger events)
 
 Not implemented yet:
 
 - test explorer integration
 - step/next/step-out controls (runtime-dependent)
-- value-tree expansion from variable refs (runtime-dependent)
+- direct value editing/watch expressions
 
 ## Install Dependencies
 
