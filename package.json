@@ -1,0 +1,202 @@
+{
+  "name": "mantra-vscode",
+  "displayName": "Mantra",
+  "description": "VSCode tooling for the Mantra language",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.103.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Debuggers"
+  ],
+  "keywords": [
+    "mantra",
+    "rewriting",
+    "proof",
+    "inference"
+  ],
+  "activationEvents": [
+    "onLanguage:mantra",
+    "onCommand:mantra.runFile",
+    "onCommand:mantra.runSelection",
+    "onCommand:mantra.runFileRaw",
+    "onCommand:mantra.runFileDebugIR",
+    "onCommand:mantra.runTestsAll",
+    "onCommand:mantra.runTestsFilterCurrentCase"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "mantra",
+        "aliases": [
+          "Mantra",
+          "mantra"
+        ],
+        "extensions": [
+          ".m"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mantra",
+        "scopeName": "source.mantra",
+        "path": "./syntaxes/mantra.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "mantra",
+        "path": "./snippets/mantra.code-snippets"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "mantra",
+        "label": "Mantra",
+        "languages": [
+          "mantra"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "file"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "default": "${workspaceFolder}/bin/mantra",
+                "description": "Path to mantra runtime binary."
+              },
+              "file": {
+                "type": "string",
+                "default": "${file}",
+                "description": "Mantra source file to run."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "Additional CLI arguments."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "mantra",
+            "request": "launch",
+            "name": "Mantra: Debug Current File",
+            "program": "${workspaceFolder}/bin/mantra",
+            "file": "${file}"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "mantra.runFile",
+        "title": "Mantra: Run Current File",
+        "category": "Mantra"
+      },
+      {
+        "command": "mantra.runSelection",
+        "title": "Mantra: Run Current Selection",
+        "category": "Mantra"
+      },
+      {
+        "command": "mantra.runFileRaw",
+        "title": "Mantra: Run Current File (Raw)",
+        "category": "Mantra"
+      },
+      {
+        "command": "mantra.runFileDebugIR",
+        "title": "Mantra: Run Current File (Debug IR)",
+        "category": "Mantra"
+      },
+      {
+        "command": "mantra.runTestsAll",
+        "title": "Mantra: Run Tests (All)",
+        "category": "Mantra"
+      },
+      {
+        "command": "mantra.runTestsFilterCurrentCase",
+        "title": "Mantra: Run Tests (Filter By Current Case)",
+        "category": "Mantra"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "mantra.runSelection",
+          "when": "editorTextFocus && editorHasSelection",
+          "group": "navigation@50"
+        },
+        {
+          "command": "mantra.runFile",
+          "when": "resourceExtname == .m",
+          "group": "navigation@51"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Mantra",
+      "properties": {
+        "mantra.runtime.path": {
+          "type": "string",
+          "default": "bin/mantra",
+          "description": "Path to the Mantra runtime binary. Relative paths are resolved from the workspace root."
+        },
+        "mantra.runtime.defaultArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Default CLI arguments passed to every Mantra run command."
+        },
+        "mantra.tests.command": {
+          "type": "string",
+          "default": "tests/run.sh",
+          "description": "Command used to run the test suite."
+        },
+        "mantra.tests.noBuild": {
+          "type": "boolean",
+          "default": true,
+          "description": "Append --no-build when running tests."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "npm run check-types && npm run lint && node esbuild.js",
+    "watch": "npm-run-all -p watch:*",
+    "watch:esbuild": "node esbuild.js --watch",
+    "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
+    "package": "npm run check-types && npm run lint && node esbuild.js --production",
+    "compile-tests": "tsc -p . --outDir out",
+    "watch-tests": "tsc -p . -w --outDir out",
+    "pretest": "npm run compile-tests && npm run compile && npm run lint",
+    "check-types": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.103.0",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "22.x",
+    "typescript-eslint": "^8.56.1",
+    "eslint": "^9.39.3",
+    "esbuild": "^0.27.3",
+    "npm-run-all": "^4.1.5",
+    "typescript": "^5.9.3",
+    "@vscode/test-cli": "^0.0.12",
+    "@vscode/test-electron": "^2.5.2"
+  }
+}

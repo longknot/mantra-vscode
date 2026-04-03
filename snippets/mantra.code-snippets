@@ -1,0 +1,38 @@
+{
+  "Rule": {
+    "prefix": "rule",
+    "body": [
+      "rule ${1:name} [ ${2:${1} X => X} ];"
+    ],
+    "description": "Declare a rule."
+  },
+  "Import": {
+    "prefix": "import",
+    "body": [
+      "import ${1:math};"
+    ],
+    "description": "Import a package."
+  },
+  "Package": {
+    "prefix": "package",
+    "body": [
+      "package ${1:my/package};"
+    ],
+    "description": "Declare a package path."
+  },
+  "Inference Witness": {
+    "prefix": "witness",
+    "body": [
+      "{ W = ${1:subject} => ${2:target} ?|= [ ${3:rule} ] : ${4:10} };",
+      "print { $W* };"
+    ],
+    "description": "Create and print an inference witness."
+  },
+  "Render Columns": {
+    "prefix": "render",
+    "body": [
+      "print { render columns ${1:profiles.default} ${2:witness.w1.steps} };"
+    ],
+    "description": "Render rows with columns profile."
+  }
+}

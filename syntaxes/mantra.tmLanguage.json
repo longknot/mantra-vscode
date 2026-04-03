@@ -1,0 +1,133 @@
+{
+  "name": "Mantra",
+  "scopeName": "source.mantra",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#backticks"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#identifiers"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.mantra",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.mantra",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.mantra",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.mantra",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.mantra",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.mantra",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "backticks": {
+      "patterns": [
+        {
+          "name": "meta.compute.mantra",
+          "begin": "`",
+          "end": "`",
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#operators"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#identifiers"
+            }
+          ]
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.mantra",
+          "match": "\\b(rule|import|include|package|global|alias)\\b"
+        },
+        {
+          "name": "keyword.other.mantra",
+          "match": "\\b(print|render|json_load|yaml_load|assign_path|query_children|get|fmt|printf)\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.mantra",
+          "match": "(\\?\\|=|\\|=|<==>|<=>|==>>|==>|=>>|=>|:=\\?|\\?:|:=|:=\\?|\\?\\?|->|::|:|\\?|\\.|,|\\.\\.\\.|\\.\\.)"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.mantra",
+          "match": "\\b[+-]?(?:\\d+\\.\\d+|\\d+)\\b"
+        }
+      ]
+    },
+    "identifiers": {
+      "patterns": [
+        {
+          "name": "variable.other.mantra",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_./-]*\\b"
+        }
+      ]
+    }
+  }
+}
