@@ -33,7 +33,9 @@
     "onCommand:mantra.notebook.runAllClean",
     "onCommand:mantra.notebook.interrupt",
     "onCommand:mantra.notebook.showVariables",
-    "onCommand:mantra.notebook.showEvents"
+    "onCommand:mantra.notebook.showEvents",
+    "onCommand:mantra.ai.configureGenerateInstructions",
+    "onCommand:mantra.ai.removeGenerateInstructions"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -288,6 +290,16 @@
       {
         "command": "mantra.notebook.showEvents",
         "title": "Mantra: Show Notebook Events",
+        "category": "Mantra"
+      },
+      {
+        "command": "mantra.ai.configureGenerateInstructions",
+        "title": "Mantra: Configure Notebook Generate Instructions",
+        "category": "Mantra"
+      },
+      {
+        "command": "mantra.ai.removeGenerateInstructions",
+        "title": "Mantra: Remove Notebook Generate Instructions",
         "category": "Mantra"
       }
     ],

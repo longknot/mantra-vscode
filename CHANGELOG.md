@@ -8,6 +8,9 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 - Add Mantra-specific AI generation instructions for `.m` files and `.imnb`
   notebooks.
+- Add a language-scoped Copilot code-generation compatibility instruction for
+  notebook Generate, which currently bypasses contextual instruction files,
+  through explicit configure/remove commands.
 - Add Interactive Mantra Notebooks (`.imnb`) with persistent per-notebook
   sessions, clean run-all, restart, interrupt, variable inspection, and event
   inspection.

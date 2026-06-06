@@ -76,6 +76,15 @@ instructions supply core syntax, executable examples, and warnings against
 inventing foreign-language constructs. The selected AI model still generates
 the source, so review generated cells before running them.
 
+VS Code's notebook Generate prompt currently bypasses contextual
+`.instructions.md` contributions. For compatibility, the extension also
+provides `Mantra: Configure Notebook Generate Instructions`. This explicit
+command merges a language-scoped entry into the deprecated-but-still-consumed
+`github.copilot.chat.codeGeneration.instructions` setting at user or workspace
+scope. Existing instructions are preserved. Use
+`Mantra: Remove Notebook Generate Instructions` to remove only the entry owned
+by this extension.
+
 ## Install Dependencies
 
 From this folder:

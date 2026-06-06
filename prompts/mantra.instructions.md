@@ -10,7 +10,6 @@ conventional Lisp. Generate Mantra syntax only.
 
 When generating a notebook cell:
 
-- Return cell source without Markdown fences unless the user asks for prose.
 - Treat earlier code cells as one persistent session. Reuse existing imports,
   variables, rules, packages, and helpers instead of redefining them.
 - Prefer a small executable cell over speculative abstractions.

@@ -13,6 +13,11 @@ import {
 	buildTestCommandParts,
 	inferCaseNameFromPath,
 } from "../testRunnerCommand";
+import {
+	MANTRA_GENERATE_INSTRUCTION_MARKER,
+	mergeMantraGenerateInstruction,
+	removeMantraGenerateInstruction,
+} from "../ai/generateInstructions";
 
 function getMantraExtension(): vscode.Extension<unknown> {
 	const extension = vscode.extensions.all.find(
@@ -47,6 +52,8 @@ suite("Extension Smoke Tests", () => {
 			"mantra.notebook.interrupt",
 			"mantra.notebook.showVariables",
 			"mantra.notebook.showEvents",
+			"mantra.ai.configureGenerateInstructions",
+			"mantra.ai.removeGenerateInstructions",
 		];
 
 		for (const id of expected) {
@@ -65,6 +72,38 @@ suite("Extension Smoke Tests", () => {
 					"editorLangId == mantra || notebookType == mantra-notebook || resourceExtname == .imnb",
 			},
 		]);
+	});
+});
+
+suite("Generate Instruction Compatibility", () => {
+	test("merges guidance while preserving unrelated instructions", () => {
+		const merged = mergeMantraGenerateInstruction([
+			{ language: "typescript", text: "Use strict mode." },
+			{
+				language: "mantra",
+				text: `${MANTRA_GENERATE_INSTRUCTION_MARKER}\nOld guidance`,
+			},
+		]);
+		assert.strictEqual(merged.length, 2);
+		assert.deepStrictEqual(merged[0], {
+			language: "typescript",
+			text: "Use strict mode.",
+		});
+		assert.strictEqual(merged[1].language, "mantra");
+		assert.match(merged[1].text ?? "", /tree-first rewriting language/);
+	});
+
+	test("removes only extension-owned guidance", () => {
+		assert.deepStrictEqual(
+			removeMantraGenerateInstruction([
+				{ language: "mantra", text: "User guidance." },
+				{
+					language: "mantra",
+					text: `${MANTRA_GENERATE_INSTRUCTION_MARKER}\nExtension guidance`,
+				},
+			]),
+			[{ language: "mantra", text: "User guidance." }]
+		);
 	});
 });
 
