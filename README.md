@@ -83,9 +83,7 @@ command merges a language-scoped entry into the deprecated-but-still-consumed
 `github.copilot.chat.codeGeneration.instructions` setting at user or workspace
 scope. Existing instructions are preserved. Use
 `Mantra: Remove Notebook Generate Instructions` to remove only the entry owned
-by this extension. `Mantra: Show Notebook Generate Diagnostics` reports the
-effective setting and its user, workspace, and workspace-folder values for the
-active notebook resource.
+by this extension.
 
 ## Install Dependencies
 

@@ -11,8 +11,8 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - Add a language-scoped Copilot code-generation compatibility instruction for
   notebook Generate, which currently bypasses contextual instruction files,
   through explicit configure/remove commands.
-- Add notebook Generate configuration diagnostics and verify that compatibility
-  instructions are effective after writing them.
+- Verify that notebook Generate compatibility instructions are effective after
+  writing them.
 - Add Interactive Mantra Notebooks (`.imnb`) with persistent per-notebook
   sessions, clean run-all, restart, interrupt, variable inspection, and event
   inspection.

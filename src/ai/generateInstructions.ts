@@ -85,14 +85,6 @@ function hasMantraInstruction(
 	return instructions?.some(isMantraExtensionInstruction) === true;
 }
 
-function formatInstructions(
-	instructions: readonly CopilotCodeGenerationInstruction[] | undefined
-): string {
-	return instructions === undefined
-		? "<undefined>"
-		: JSON.stringify(instructions, undefined, 2);
-}
-
 export function registerConfigureGenerateInstructionsCommand(): vscode.Disposable {
 	return vscode.commands.registerCommand(
 		"mantra.ai.configureGenerateInstructions",
@@ -196,62 +188,4 @@ export function registerRemoveGenerateInstructionsCommand(): vscode.Disposable {
 			);
 		}
 	);
-}
-
-export function registerShowGenerateInstructionsDiagnosticsCommand(): vscode.Disposable {
-	const output = vscode.window.createOutputChannel("Mantra AI Diagnostics");
-	const command = vscode.commands.registerCommand(
-		"mantra.ai.showGenerateInstructionsDiagnostics",
-		() => {
-			const resource = getConfigurationResource();
-			const configuration = getConfiguration();
-			const inspected =
-				configuration.inspect<CopilotCodeGenerationInstruction[]>(
-					COPILOT_INSTRUCTIONS_KEY
-				);
-			const effective = configuration.get<
-				CopilotCodeGenerationInstruction[]
-			>(COPILOT_INSTRUCTIONS_KEY);
-			const activeNotebook = vscode.window.activeNotebookEditor?.notebook;
-			const extension = vscode.extensions.all.find(
-				(candidate) => candidate.packageJSON?.name === "mantra-vscode"
-			);
-
-			output.clear();
-			output.appendLine("Mantra Notebook Generate Diagnostics");
-			output.appendLine("====================================");
-			output.appendLine(`VS Code: ${vscode.version}`);
-			output.appendLine(`Remote: ${vscode.env.remoteName ?? "<local>"}`);
-			output.appendLine(
-				`Extension: ${extension?.id ?? "<not found>"} ${extension?.packageJSON?.version ?? ""}`
-			);
-			output.appendLine(`Resource: ${resource?.toString() ?? "<none>"}`);
-			output.appendLine(
-				`Notebook type: ${activeNotebook?.notebookType ?? "<none>"}`
-			);
-			output.appendLine(`Setting: ${COPILOT_FULL_KEY}`);
-			output.appendLine(`Setting registered: ${inspected !== undefined}`);
-			output.appendLine(
-				`Effective Mantra instruction: ${hasMantraInstruction(effective)}`
-			);
-			output.appendLine("");
-			output.appendLine(
-				`Effective value:\n${formatInstructions(effective)}`
-			);
-			output.appendLine("");
-			output.appendLine(
-				`Global value:\n${formatInstructions(inspected?.globalValue)}`
-			);
-			output.appendLine("");
-			output.appendLine(
-				`Workspace value:\n${formatInstructions(inspected?.workspaceValue)}`
-			);
-			output.appendLine("");
-			output.appendLine(
-				`Workspace-folder value:\n${formatInstructions(inspected?.workspaceFolderValue)}`
-			);
-			output.show(true);
-		}
-	);
-	return vscode.Disposable.from(command, output);
 }
