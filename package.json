@@ -9,7 +9,8 @@
   },
   "categories": [
     "Programming Languages",
-    "Debuggers"
+    "Debuggers",
+    "Notebooks"
   ],
   "keywords": [
     "mantra",
@@ -25,7 +26,14 @@
     "onCommand:mantra.runFileRaw",
     "onCommand:mantra.runFileDebugIR",
     "onCommand:mantra.runTestsAll",
-    "onCommand:mantra.runTestsFilterCurrentCase"
+    "onCommand:mantra.runTestsFilterCurrentCase",
+    "onNotebook:mantra-notebook",
+    "onCommand:mantra.notebook.new",
+    "onCommand:mantra.notebook.restart",
+    "onCommand:mantra.notebook.runAllClean",
+    "onCommand:mantra.notebook.interrupt",
+    "onCommand:mantra.notebook.showVariables",
+    "onCommand:mantra.notebook.showEvents"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -53,6 +61,17 @@
       {
         "language": "mantra",
         "path": "./snippets/mantra.code-snippets"
+      }
+    ],
+    "notebooks": [
+      {
+        "type": "mantra-notebook",
+        "displayName": "Interactive Mantra Notebook",
+        "selector": [
+          {
+            "filenamePattern": "*.imnb"
+          }
+        ]
       }
     ],
     "debuggers": [
@@ -230,6 +249,40 @@
         "command": "mantra.runTestsFilterCurrentCase",
         "title": "Mantra: Run Tests (Filter By Current Case)",
         "category": "Mantra"
+      },
+      {
+        "command": "mantra.notebook.new",
+        "title": "Mantra: New Interactive Notebook",
+        "category": "Mantra",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "mantra.notebook.restart",
+        "title": "Mantra: Restart Notebook Session",
+        "category": "Mantra",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "mantra.notebook.runAllClean",
+        "title": "Mantra: Run All From Clean Session",
+        "category": "Mantra",
+        "icon": "$(run-all)"
+      },
+      {
+        "command": "mantra.notebook.interrupt",
+        "title": "Mantra: Interrupt Notebook Session",
+        "category": "Mantra",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "mantra.notebook.showVariables",
+        "title": "Mantra: Show Notebook Variables",
+        "category": "Mantra"
+      },
+      {
+        "command": "mantra.notebook.showEvents",
+        "title": "Mantra: Show Notebook Events",
+        "category": "Mantra"
       }
     ],
     "menus": {
@@ -243,6 +296,23 @@
           "command": "mantra.runFile",
           "when": "resourceExtname == .m",
           "group": "navigation@51"
+        }
+      ],
+      "notebook/toolbar": [
+        {
+          "command": "mantra.notebook.runAllClean",
+          "when": "notebookType == mantra-notebook",
+          "group": "navigation@10"
+        },
+        {
+          "command": "mantra.notebook.restart",
+          "when": "notebookType == mantra-notebook",
+          "group": "navigation@20"
+        },
+        {
+          "command": "mantra.notebook.interrupt",
+          "when": "notebookType == mantra-notebook",
+          "group": "navigation@30"
         }
       ]
     },
@@ -261,6 +331,19 @@
           },
           "default": [],
           "description": "Default CLI arguments passed to every Mantra run command."
+        },
+        "mantra.notebook.serverPath": {
+          "type": "string",
+          "default": "bin/mantra_server",
+          "description": "Path to the Mantra stdio server used by Interactive Mantra Notebooks. Relative paths are resolved from the notebook workspace."
+        },
+        "mantra.notebook.serverArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Additional arguments passed to the Interactive Mantra Notebook server."
         },
         "mantra.diagnostics.enableOnSave": {
           "type": "boolean",

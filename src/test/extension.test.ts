@@ -41,6 +41,12 @@ suite("Extension Smoke Tests", () => {
 			"mantra.runFileDebugIR",
 			"mantra.runTestsAll",
 			"mantra.runTestsFilterCurrentCase",
+			"mantra.notebook.new",
+			"mantra.notebook.restart",
+			"mantra.notebook.runAllClean",
+			"mantra.notebook.interrupt",
+			"mantra.notebook.showVariables",
+			"mantra.notebook.showEvents",
 		];
 
 		for (const id of expected) {

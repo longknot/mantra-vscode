@@ -12,6 +12,7 @@ import {
 import { registerDiagnostics } from "./diagnostics";
 import { MantraDebugAdapterDescriptorFactory } from "./debug/adapter";
 import { MantraDebugConfigurationProvider } from "./debug/configurationProvider";
+import { MantraNotebookController } from "./notebook/controller";
 
 export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(registerRunCurrentFileCommand());
@@ -21,6 +22,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(registerRunTestsAllCommand());
 	context.subscriptions.push(registerRunTestsFilterCurrentCaseCommand());
 	context.subscriptions.push(registerDiagnostics());
+	context.subscriptions.push(new MantraNotebookController());
 	const debugAdapterFactory = new MantraDebugAdapterDescriptorFactory();
 	context.subscriptions.push(debugAdapterFactory);
 	context.subscriptions.push(

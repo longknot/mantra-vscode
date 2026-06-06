@@ -7,6 +7,7 @@ This folder contains the initial scaffold for the Mantra VSCode extension.
 Implemented in this scaffold:
 
 - Mantra language registration (`.m` files)
+- Interactive Mantra Notebooks (`.imnb`) with persistent per-notebook sessions
 - TextMate grammar and language configuration
 - Snippets for common Mantra forms
 - Command palette + editor-context commands:
@@ -16,9 +17,17 @@ Implemented in this scaffold:
   - `Mantra: Run Current File (Debug IR)`
   - `Mantra: Run Tests (All)`
   - `Mantra: Run Tests (Filter By Current Case)`
+  - `Mantra: New Interactive Notebook`
+  - `Mantra: Restart Notebook Session`
+  - `Mantra: Run All From Clean Session`
+  - `Mantra: Interrupt Notebook Session`
+  - `Mantra: Show Notebook Variables`
+  - `Mantra: Show Notebook Events`
 - Configuration settings:
   - `mantra.runtime.path`
   - `mantra.runtime.defaultArgs`
+  - `mantra.notebook.serverPath`
+  - `mantra.notebook.serverArgs`
   - `mantra.diagnostics.enableOnSave`
   - `mantra.diagnostics.debounceMs`
   - `mantra.tests.command`
@@ -47,6 +56,18 @@ Not implemented yet:
 - test explorer integration
 - asynchronous pause
 - direct value editing
+- cooperative notebook cancellation (interrupt currently restarts the session)
+
+## Interactive Notebooks
+
+Build `bin/mantra_server`, then create an Interactive Mantra Notebook with the
+command palette or open a `.imnb` file. Code cells execute sequentially in one
+persistent session owned by that notebook. Separate notebooks use separate
+server processes.
+
+`Run All From Clean Session` restarts the session before executing all code
+cells from top to bottom. Interrupting execution terminates the current server
+process, so all session state is cleared.
 
 ## Install Dependencies
 
