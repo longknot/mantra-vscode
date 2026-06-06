@@ -8,6 +8,7 @@ Implemented in this scaffold:
 
 - Mantra language registration (`.m` files)
 - Interactive Mantra Notebooks (`.imnb`) with persistent per-notebook sessions
+- Mantra-specific AI generation instructions for editors and notebooks
 - TextMate grammar and language configuration
 - Snippets for common Mantra forms
 - Command palette + editor-context commands:
@@ -68,6 +69,12 @@ server processes.
 `Run All From Clean Session` restarts the session before executing all code
 cells from top to bottom. Interrupting execution terminates the current server
 process, so all session state is cleared.
+
+The extension contributes concise Mantra language instructions to VS Code chat.
+When notebook Generate or editor inline chat is used in Mantra content, these
+instructions supply core syntax, executable examples, and warnings against
+inventing foreign-language constructs. The selected AI model still generates
+the source, so review generated cells before running them.
 
 ## Install Dependencies
 

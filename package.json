@@ -5,7 +5,7 @@
   "version": "0.0.1",
   "repository": "https://github.com/longknot/mantra-vscode.git",
   "engines": {
-    "vscode": "^1.103.0"
+    "vscode": "^1.105.0"
   },
   "categories": [
     "Programming Languages",
@@ -72,6 +72,12 @@
             "filenamePattern": "*.imnb"
           }
         ]
+      }
+    ],
+    "chatInstructions": [
+      {
+        "path": "./prompts/mantra.instructions.md",
+        "when": "editorLangId == mantra || notebookType == mantra-notebook || resourceExtname == .imnb"
       }
     ],
     "debuggers": [

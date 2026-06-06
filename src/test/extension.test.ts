@@ -53,6 +53,19 @@ suite("Extension Smoke Tests", () => {
 			assert.ok(commands.includes(id), `Expected command to be registered: ${id}`);
 		}
 	});
+
+	test("contributes Mantra generation instructions", () => {
+		const extension = getMantraExtension();
+		const instructions = extension.packageJSON?.contributes?.chatInstructions;
+		assert.ok(Array.isArray(instructions));
+		assert.deepStrictEqual(instructions, [
+			{
+				path: "./prompts/mantra.instructions.md",
+				when:
+					"editorLangId == mantra || notebookType == mantra-notebook || resourceExtname == .imnb",
+			},
+		]);
+	});
 });
 
 suite("Debug Configuration Provider", () => {

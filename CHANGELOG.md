@@ -6,6 +6,8 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+- Add Mantra-specific AI generation instructions for `.m` files and `.imnb`
+  notebooks.
 - Add Interactive Mantra Notebooks (`.imnb`) with persistent per-notebook
   sessions, clean run-all, restart, interrupt, variable inspection, and event
   inspection.
