@@ -2,7 +2,7 @@
   "name": "mantra-vscode",
   "displayName": "Mantra",
   "description": "VSCode tooling for the Mantra language",
-  "version": "0.0.1",
+  "version": "0.0.4",
   "repository": "https://github.com/longknot/mantra-vscode.git",
   "engines": {
     "vscode": "^1.105.0"
@@ -35,7 +35,8 @@
     "onCommand:mantra.notebook.showVariables",
     "onCommand:mantra.notebook.showEvents",
     "onCommand:mantra.ai.configureGenerateInstructions",
-    "onCommand:mantra.ai.removeGenerateInstructions"
+    "onCommand:mantra.ai.removeGenerateInstructions",
+    "onCommand:mantra.ai.showGenerateInstructionsDiagnostics"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -300,6 +301,11 @@
       {
         "command": "mantra.ai.removeGenerateInstructions",
         "title": "Mantra: Remove Notebook Generate Instructions",
+        "category": "Mantra"
+      },
+      {
+        "command": "mantra.ai.showGenerateInstructionsDiagnostics",
+        "title": "Mantra: Show Notebook Generate Diagnostics",
         "category": "Mantra"
       }
     ],

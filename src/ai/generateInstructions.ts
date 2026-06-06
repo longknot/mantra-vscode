@@ -23,6 +23,7 @@ export const MANTRA_GENERATE_INSTRUCTION_TEXT =
 
 const COPILOT_SECTION = "github.copilot.chat.codeGeneration";
 const COPILOT_INSTRUCTIONS_KEY = "instructions";
+const COPILOT_FULL_KEY = `${COPILOT_SECTION}.${COPILOT_INSTRUCTIONS_KEY}`;
 
 function isMantraExtensionInstruction(
 	instruction: CopilotCodeGenerationInstruction
@@ -64,11 +65,39 @@ interface ConfigurationScope {
 		| undefined;
 }
 
+function getConfigurationResource(): vscode.Uri | undefined {
+	return (
+		vscode.window.activeTextEditor?.document.uri ??
+		vscode.window.activeNotebookEditor?.notebook.uri
+	);
+}
+
+function getConfiguration(): vscode.WorkspaceConfiguration {
+	return vscode.workspace.getConfiguration(
+		COPILOT_SECTION,
+		getConfigurationResource()
+	);
+}
+
+function hasMantraInstruction(
+	instructions: readonly CopilotCodeGenerationInstruction[] | undefined
+): boolean {
+	return instructions?.some(isMantraExtensionInstruction) === true;
+}
+
+function formatInstructions(
+	instructions: readonly CopilotCodeGenerationInstruction[] | undefined
+): string {
+	return instructions === undefined
+		? "<undefined>"
+		: JSON.stringify(instructions, undefined, 2);
+}
+
 export function registerConfigureGenerateInstructionsCommand(): vscode.Disposable {
 	return vscode.commands.registerCommand(
 		"mantra.ai.configureGenerateInstructions",
 		async () => {
-			const configuration = vscode.workspace.getConfiguration(COPILOT_SECTION);
+			const configuration = getConfiguration();
 			const inspected =
 				configuration.inspect<CopilotCodeGenerationInstruction[]>(
 					COPILOT_INSTRUCTIONS_KEY
@@ -102,14 +131,29 @@ export function registerConfigureGenerateInstructionsCommand(): vscode.Disposabl
 					COPILOT_INSTRUCTIONS_KEY,
 					[]
 				);
-			await configuration.update(
-				COPILOT_INSTRUCTIONS_KEY,
-				mergeMantraGenerateInstruction(selected.value ?? inherited),
-				selected.target
-			);
-			void vscode.window.showInformationMessage(
-				`Mantra notebook Generate instructions configured for ${selected.label.toLowerCase()} settings.`
-			);
+			try {
+				await configuration.update(
+					COPILOT_INSTRUCTIONS_KEY,
+					mergeMantraGenerateInstruction(selected.value ?? inherited),
+					selected.target
+				);
+				const effective = getConfiguration().get<
+					CopilotCodeGenerationInstruction[]
+				>(COPILOT_INSTRUCTIONS_KEY, []);
+				if (!hasMantraInstruction(effective)) {
+					throw new Error(
+						`${COPILOT_FULL_KEY} was updated, but the Mantra instruction is not effective for the active resource.`
+					);
+				}
+				void vscode.window.showInformationMessage(
+					`Mantra notebook Generate instructions configured and verified for ${selected.label.toLowerCase()} settings.`
+				);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				void vscode.window.showErrorMessage(
+					`Unable to configure notebook Generate instructions: ${message}`
+				);
+			}
 		}
 	);
 }
@@ -118,7 +162,7 @@ export function registerRemoveGenerateInstructionsCommand(): vscode.Disposable {
 	return vscode.commands.registerCommand(
 		"mantra.ai.removeGenerateInstructions",
 		async () => {
-			const configuration = vscode.workspace.getConfiguration(COPILOT_SECTION);
+			const configuration = getConfiguration();
 			const inspected =
 				configuration.inspect<CopilotCodeGenerationInstruction[]>(
 					COPILOT_INSTRUCTIONS_KEY
@@ -152,4 +196,62 @@ export function registerRemoveGenerateInstructionsCommand(): vscode.Disposable {
 			);
 		}
 	);
+}
+
+export function registerShowGenerateInstructionsDiagnosticsCommand(): vscode.Disposable {
+	const output = vscode.window.createOutputChannel("Mantra AI Diagnostics");
+	const command = vscode.commands.registerCommand(
+		"mantra.ai.showGenerateInstructionsDiagnostics",
+		() => {
+			const resource = getConfigurationResource();
+			const configuration = getConfiguration();
+			const inspected =
+				configuration.inspect<CopilotCodeGenerationInstruction[]>(
+					COPILOT_INSTRUCTIONS_KEY
+				);
+			const effective = configuration.get<
+				CopilotCodeGenerationInstruction[]
+			>(COPILOT_INSTRUCTIONS_KEY);
+			const activeNotebook = vscode.window.activeNotebookEditor?.notebook;
+			const extension = vscode.extensions.all.find(
+				(candidate) => candidate.packageJSON?.name === "mantra-vscode"
+			);
+
+			output.clear();
+			output.appendLine("Mantra Notebook Generate Diagnostics");
+			output.appendLine("====================================");
+			output.appendLine(`VS Code: ${vscode.version}`);
+			output.appendLine(`Remote: ${vscode.env.remoteName ?? "<local>"}`);
+			output.appendLine(
+				`Extension: ${extension?.id ?? "<not found>"} ${extension?.packageJSON?.version ?? ""}`
+			);
+			output.appendLine(`Resource: ${resource?.toString() ?? "<none>"}`);
+			output.appendLine(
+				`Notebook type: ${activeNotebook?.notebookType ?? "<none>"}`
+			);
+			output.appendLine(`Setting: ${COPILOT_FULL_KEY}`);
+			output.appendLine(`Setting registered: ${inspected !== undefined}`);
+			output.appendLine(
+				`Effective Mantra instruction: ${hasMantraInstruction(effective)}`
+			);
+			output.appendLine("");
+			output.appendLine(
+				`Effective value:\n${formatInstructions(effective)}`
+			);
+			output.appendLine("");
+			output.appendLine(
+				`Global value:\n${formatInstructions(inspected?.globalValue)}`
+			);
+			output.appendLine("");
+			output.appendLine(
+				`Workspace value:\n${formatInstructions(inspected?.workspaceValue)}`
+			);
+			output.appendLine("");
+			output.appendLine(
+				`Workspace-folder value:\n${formatInstructions(inspected?.workspaceFolderValue)}`
+			);
+			output.show(true);
+		}
+	);
+	return vscode.Disposable.from(command, output);
 }

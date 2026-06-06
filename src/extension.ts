@@ -16,6 +16,7 @@ import { MantraNotebookController } from "./notebook/controller";
 import {
 	registerConfigureGenerateInstructionsCommand,
 	registerRemoveGenerateInstructionsCommand,
+	registerShowGenerateInstructionsDiagnosticsCommand,
 } from "./ai/generateInstructions";
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -28,6 +29,9 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(registerDiagnostics());
 	context.subscriptions.push(registerConfigureGenerateInstructionsCommand());
 	context.subscriptions.push(registerRemoveGenerateInstructionsCommand());
+	context.subscriptions.push(
+		registerShowGenerateInstructionsDiagnosticsCommand()
+	);
 	context.subscriptions.push(new MantraNotebookController());
 	const debugAdapterFactory = new MantraDebugAdapterDescriptorFactory();
 	context.subscriptions.push(debugAdapterFactory);

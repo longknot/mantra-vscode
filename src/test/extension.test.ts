@@ -54,6 +54,7 @@ suite("Extension Smoke Tests", () => {
 			"mantra.notebook.showEvents",
 			"mantra.ai.configureGenerateInstructions",
 			"mantra.ai.removeGenerateInstructions",
+			"mantra.ai.showGenerateInstructionsDiagnostics",
 		];
 
 		for (const id of expected) {
