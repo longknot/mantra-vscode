@@ -31,7 +31,7 @@ Out of scope for initial releases:
 - TextMate syntax highlighting for Mantra constructs:
   - scopes: `()`, `[]`, `{}`, `` `...` ``,
   - operators: `:`, `?`, `=>`, `<=>`, `|=`, `?|=`, `->`, `==>`, `==>>`,
-  - directives/keywords: `rule`, `import`, `include`, `package`, `global`, `alias`, `print`, `render`, `json_load`, `yaml_load`.
+  - directives/keywords: `rule`, `import`, `include`, `package`, `global`, `alias`, `print`, `render`, `json_load`, `json_encode`, `yaml_load`.
 - Comment support:
   - line comments `//`,
   - block comments `/* ... */`.
