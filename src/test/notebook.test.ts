@@ -14,7 +14,7 @@ const readline = require("readline");
 let value = "";
 const input = readline.createInterface({ input: process.stdin });
 function result(text, kind = "output", items = []) {
-	return { text, kind, format: "text", items, events: [] };
+	return { text, kind, format: "text", items, events: [], outputs: [] };
 }
 input.on("line", (line) => {
 	const request = JSON.parse(line);
@@ -97,7 +97,7 @@ suite("Mantra Notebook Session Protocol", () => {
 	test("normalizes server responses", () => {
 		assert.deepStrictEqual(
 			parseMantraServerResponse(
-				'{"id":7,"ok":true,"result":{"text":"42","kind":"integer","format":"tree","items":[],"events":[]}}'
+				'{"id":7,"ok":true,"result":{"text":"42","kind":"integer","format":"tree","items":[],"events":[],"outputs":[{"mime":"application/vnd.vegalite.v6+json","data":{"mark":"line"}},{"mime":7,"data":"ignored"}]}}'
 			),
 			{
 				id: 7,
@@ -108,6 +108,14 @@ suite("Mantra Notebook Session Protocol", () => {
 					format: "tree",
 					items: [],
 					events: [],
+					outputs: [
+						{
+							mime: "application/vnd.vegalite.v6+json",
+							data: { mark: "line" },
+							encoding: undefined,
+							metadata: undefined,
+						},
+					],
 				},
 				error: undefined,
 			}

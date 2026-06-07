@@ -1,12 +1,20 @@
 import { ChildProcessWithoutNullStreams, spawn } from "child_process";
 import * as readline from "readline";
 
+export interface MantraOutput {
+	mime: string;
+	data: unknown;
+	encoding?: string;
+	metadata?: Record<string, unknown>;
+}
+
 export interface MantraResult {
 	text: string;
 	kind: string;
 	format: string;
 	items: string[];
 	events: string[];
+	outputs: MantraOutput[];
 }
 
 export interface MantraServerError {
@@ -38,6 +46,33 @@ function normalizeResult(value: unknown): MantraResult | undefined {
 		return undefined;
 	}
 	const input = value as Partial<MantraResult>;
+	const outputs = Array.isArray(input.outputs)
+		? input.outputs.flatMap((item): MantraOutput[] => {
+				if (item === null || typeof item !== "object") {
+					return [];
+				}
+				const output = item as Partial<MantraOutput>;
+				if (typeof output.mime !== "string" || !("data" in output)) {
+					return [];
+				}
+				return [
+					{
+						mime: output.mime,
+						data: output.data,
+						encoding:
+							typeof output.encoding === "string"
+								? output.encoding
+								: undefined,
+						metadata:
+							output.metadata !== null &&
+							typeof output.metadata === "object" &&
+							!Array.isArray(output.metadata)
+								? (output.metadata as Record<string, unknown>)
+								: undefined,
+					},
+				];
+			})
+		: [];
 	return {
 		text: typeof input.text === "string" ? input.text : "",
 		kind: typeof input.kind === "string" ? input.kind : "",
@@ -48,6 +83,7 @@ function normalizeResult(value: unknown): MantraResult | undefined {
 		events: Array.isArray(input.events)
 			? input.events.filter((item): item is string => typeof item === "string")
 			: [],
+		outputs,
 	};
 }
 

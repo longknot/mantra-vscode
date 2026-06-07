@@ -5,6 +5,7 @@ import {
 	MantraServerResponse,
 	MantraSessionProcess,
 	MantraSessionProcessOptions,
+	MantraOutput,
 } from "./sessionProcess";
 import { MantraNotebookSerializer } from "./serializer";
 
@@ -112,6 +113,12 @@ function responseOutputs(
 		return [];
 	}
 	const outputs: vscode.NotebookCellOutput[] = [];
+	for (const output of result.outputs) {
+		const item = richOutputItem(output);
+		if (item !== undefined) {
+			outputs.push(new vscode.NotebookCellOutput([item], output.metadata));
+		}
+	}
 	if (result.text !== "") {
 		outputs.push(
 			new vscode.NotebookCellOutput([
@@ -136,6 +143,27 @@ function responseOutputs(
 		);
 	}
 	return outputs;
+}
+
+function richOutputItem(
+	output: MantraOutput
+): vscode.NotebookCellOutputItem | undefined {
+	if (output.encoding === "base64" && typeof output.data === "string") {
+		return new vscode.NotebookCellOutputItem(
+			Buffer.from(output.data, "base64"),
+			output.mime
+		);
+	}
+	if (
+		output.mime === "application/json" ||
+		output.mime.endsWith("+json")
+	) {
+		return vscode.NotebookCellOutputItem.json(output.data, output.mime);
+	}
+	if (typeof output.data === "string") {
+		return vscode.NotebookCellOutputItem.text(output.data, output.mime);
+	}
+	return undefined;
 }
 
 function activeMantraNotebook(): vscode.NotebookDocument | undefined {

@@ -101,7 +101,7 @@
         },
         {
           "name": "keyword.other.mantra",
-          "match": "\\b(print|render|json_load|json_encode|yaml_load|assign_path|query_children|get|fmt|printf)\\b"
+          "match": "\\b(print|display|render|json_load|json_encode|yaml_load|assign_path|query_children|get|fmt|printf)\\b"
         },
         {
           "name": "constant.language.mantra",
