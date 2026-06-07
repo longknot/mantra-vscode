@@ -1,4 +1,6 @@
 import * as assert from "assert";
+import * as fs from "fs";
+import * as path from "path";
 import * as vscode from "vscode";
 import { MantraDebugConfigurationProvider } from "../debug/configurationProvider";
 import {
@@ -28,6 +30,21 @@ function getMantraExtension(): vscode.Extension<unknown> {
 }
 
 suite("Extension Smoke Tests", () => {
+	test("builds the notebook renderer as a browser ES module", () => {
+		const extension = getMantraExtension();
+		const rendererPath = path.join(
+			extension.extensionPath,
+			"dist",
+			"vegaLiteRenderer.js"
+		);
+		const rendererSource = fs.readFileSync(rendererPath, "utf8");
+
+		assert.match(
+			rendererSource,
+			/\bexport\s*\{\s*(?:[A-Za-z_$][\w$]*\s+as\s+)?activate\s*\}/
+		);
+	});
+
 	test("activates extension", async () => {
 		const extension = getMantraExtension();
 		await extension.activate();

@@ -47,7 +47,7 @@ async function main() {
 			'src/notebook/vegaLiteRenderer.mts'
 		],
 		bundle: true,
-		format: 'cjs',
+		format: 'esm',
 		minify: production,
 		sourcemap: !production,
 		sourcesContent: false,
