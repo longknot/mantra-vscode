@@ -73,6 +73,21 @@ suite("Extension Smoke Tests", () => {
 			},
 		]);
 	});
+
+	test("contributes the Vega-Lite notebook renderer", () => {
+		const extension = getMantraExtension();
+		const renderers = extension.packageJSON?.contributes?.notebookRenderer;
+		assert.ok(Array.isArray(renderers));
+		assert.ok(
+			renderers.some(
+				(renderer: { id?: string; mimeTypes?: string[] }) =>
+					renderer.id === "mantra-vega-lite-renderer" &&
+					renderer.mimeTypes?.includes(
+						"application/vnd.vegalite.v6+json"
+					)
+			)
+		);
+	});
 });
 
 suite("Generate Instruction Compatibility", () => {

@@ -24,7 +24,7 @@ const esbuildProblemMatcherPlugin = {
 };
 
 async function main() {
-	const ctx = await esbuild.context({
+	const extensionContext = await esbuild.context({
 		entryPoints: [
 			'src/extension.ts'
 		],
@@ -42,11 +42,36 @@ async function main() {
 			esbuildProblemMatcherPlugin,
 		],
 	});
+	const rendererContext = await esbuild.context({
+		entryPoints: [
+			'src/notebook/vegaLiteRenderer.mts'
+		],
+		bundle: true,
+		format: 'cjs',
+		minify: production,
+		sourcemap: !production,
+		sourcesContent: false,
+		platform: 'browser',
+		outfile: 'dist/vegaLiteRenderer.js',
+		logLevel: 'silent',
+		plugins: [
+			esbuildProblemMatcherPlugin,
+		],
+	});
 	if (watch) {
-		await ctx.watch();
+		await Promise.all([
+			extensionContext.watch(),
+			rendererContext.watch(),
+		]);
 	} else {
-		await ctx.rebuild();
-		await ctx.dispose();
+		await Promise.all([
+			extensionContext.rebuild(),
+			rendererContext.rebuild(),
+		]);
+		await Promise.all([
+			extensionContext.dispose(),
+			rendererContext.dispose(),
+		]);
 	}
 }
 
