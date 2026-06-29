@@ -5,6 +5,7 @@
   "version": "0.0.5",
   "publisher": "longknot",
   "license": "MPL-2.0",
+  "icon": "images/icon.png",
   "preview": true,
   "repository": {
     "type": "git",
