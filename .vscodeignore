@@ -3,10 +3,17 @@
 out/**
 node_modules/**
 src/**
+.github/**
+.git/**
 .gitignore
+.npmrc
+.DS_Store
+*:Zone.Identifier
+*.vsix
 .yarnrc
 esbuild.js
 vsc-extension-quickstart.md
+EXTENSION_SPEC.md
 **/tsconfig.json
 **/eslint.config.mjs
 **/*.map

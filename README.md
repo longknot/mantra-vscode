@@ -1,127 +1,86 @@
-# Mantra VSCode Extension
+# Mantra for Visual Studio Code
 
-This folder contains the initial scaffold for the Mantra VSCode extension.
+VS Code tooling for the [Mantra](https://github.com/longknot/mantra)
+experimental programming language.
 
-## Current Scope
+The extension provides language support, editor commands, debugging, diagnostics,
+and interactive notebooks for Mantra programs.
 
-Implemented in this scaffold:
+## Features
 
-- Mantra language registration (`.m` files)
-- Interactive Mantra Notebooks (`.imnb`) with persistent per-notebook sessions
-- bundled Vega-Lite rendering for Mantra visualization MIME outputs
-- Mantra-specific AI generation instructions for editors and notebooks
-- TextMate grammar and language configuration
-- Snippets for common Mantra forms
-- Command palette + editor-context commands:
-  - `Mantra: Run Current File`
-  - `Mantra: Run Current Selection`
-  - `Mantra: Run Current File (Raw)`
-  - `Mantra: Run Current File (Debug IR)`
-  - `Mantra: Run Tests (All)`
-  - `Mantra: Run Tests (Filter By Current Case)`
-  - `Mantra: New Interactive Notebook`
-  - `Mantra: Restart Notebook Session`
-  - `Mantra: Run All From Clean Session`
-  - `Mantra: Interrupt Notebook Session`
-  - `Mantra: Show Notebook Variables`
-  - `Mantra: Show Notebook Events`
-- Configuration settings:
-  - `mantra.runtime.path`
-  - `mantra.runtime.defaultArgs`
-  - `mantra.notebook.serverPath`
-  - `mantra.notebook.serverArgs`
-  - `mantra.diagnostics.enableOnSave`
-  - `mantra.diagnostics.debounceMs`
-  - `mantra.tests.command`
-  - `mantra.tests.noBuild`
-- Diagnostics MVP:
-  - optional on-save runtime execution and parsed diagnostics in Problems view
-- Debugger MVP:
-  - `mantra` debug type with launch configuration defaults
-  - runtime launch via inline adapter (`--debugger-cli` plus mapped flags)
-  - source + semantic breakpoint flags passed through (`--break-*`)
-  - output forwarding and paused/terminated event mapping
-  - `next`, `step in`, and `step out` mapped to runtime `next` / `step` / `finish`
-  - Watch expressions for read-only trie inspection:
-    - bare `<path>` defaults to `vars:<path>`
-    - explicit `vars:<path>` and `settings:<path>`
-  - Variables view scopes from runtime inspect snapshot and lazy trie inspection:
-    - `Runtime`
-    - `Frame`
-    - `Context`
-    - `Variables` (click-expandable trie paths)
-    - `Settings` (`mantra.*` click-expandable trie paths)
-    - `Events` (recent debugger events)
+- Mantra language registration for `.m` files.
+- TextMate syntax highlighting and basic language configuration.
+- Snippets for common Mantra forms.
+- Command palette actions for running files, selections, raw output, debug IR,
+  and fixture tests.
+- Optional on-save diagnostics by running the Mantra runtime and parsing output.
+- `mantra` debug adapter integration for launching the runtime through
+  `--debugger-cli`.
+- Source and semantic breakpoint pass-through for Mantra debugger flags.
+- Watch expressions and Variables view support for runtime inspection snapshots.
+- Interactive Mantra Notebooks (`.imnb`) backed by persistent per-notebook
+  `mantra_server` sessions.
+- Bundled Vega-Lite renderer for
+  `application/vnd.vegalite.v6+json` notebook outputs.
+- Mantra-specific AI generation instructions for editor and notebook contexts.
 
-Not implemented yet:
+## Requirements
 
-- test explorer integration
-- asynchronous pause
-- direct value editing
-- cooperative notebook cancellation (interrupt currently restarts the session)
+Install or build the Mantra runtime separately.
+
+The default runtime paths assume a workspace layout with Mantra binaries under
+`bin/`:
+
+- `bin/mantra`
+- `bin/mantra_server`
+
+You can override these paths in VS Code settings:
+
+```json
+{
+  "mantra.runtime.path": "bin/mantra",
+  "mantra.notebook.serverPath": "bin/mantra_server"
+}
+```
+
+Relative paths are resolved from the active workspace.
+
+## Commands
+
+The extension contributes these commands:
+
+- `Mantra: Run Current File`
+- `Mantra: Run Current Selection`
+- `Mantra: Run Current File (Raw)`
+- `Mantra: Run Current File (Debug IR)`
+- `Mantra: Run Tests (All)`
+- `Mantra: Run Tests (Filter By Current Case)`
+- `Mantra: New Interactive Notebook`
+- `Mantra: Restart Notebook Session`
+- `Mantra: Run All From Clean Session`
+- `Mantra: Interrupt Notebook Session`
+- `Mantra: Show Notebook Variables`
+- `Mantra: Show Notebook Events`
+- `Mantra: Configure Notebook Generate Instructions`
+- `Mantra: Remove Notebook Generate Instructions`
 
 ## Interactive Notebooks
 
-Build `bin/mantra_server`, then create an Interactive Mantra Notebook with the
-command palette or open a `.imnb` file. Code cells execute sequentially in one
-persistent session owned by that notebook. Separate notebooks use separate
-server processes.
+Create an Interactive Mantra Notebook from the command palette or open a
+`.imnb` file. Code cells execute sequentially in a persistent session owned by
+that notebook. Separate notebooks use separate server processes.
 
-`Run All From Clean Session` restarts the session before executing all code
+`Mantra: Run All From Clean Session` restarts the session before executing all
 cells from top to bottom. Interrupting execution terminates the current server
-process, so all session state is cleared.
+process, so session state is cleared.
 
 Notebook cells can emit `application/vnd.vegalite.v6+json` through Mantra's
 `display` operation. The bundled renderer uses inline data only and does not
 load chart scripts or datasets from remote URLs.
 
-The extension contributes concise Mantra language instructions to VS Code chat.
-When notebook Generate or editor inline chat is used in Mantra content, these
-instructions supply core syntax, executable examples, and warnings against
-inventing foreign-language constructs. The selected AI model still generates
-the source, so review generated cells before running them.
+## Diagnostics
 
-VS Code's notebook Generate prompt currently bypasses contextual
-`.instructions.md` contributions. For compatibility, the extension also
-provides `Mantra: Configure Notebook Generate Instructions`. This explicit
-command merges a language-scoped entry into the deprecated-but-still-consumed
-`github.copilot.chat.codeGeneration.instructions` setting at user or workspace
-scope. Existing instructions are preserved. Use
-`Mantra: Remove Notebook Generate Instructions` to remove only the entry owned
-by this extension.
-
-## Install Dependencies
-
-From this folder:
-
-```bash
-npm install
-```
-
-For Linux-based extension test runs (`npm test`), VS Code/Electron also needs system libraries. On Ubuntu 24.04, install:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y libnspr4 libnss3 libasound2t64 libxkbfile1
-```
-
-## Development
-
-Build:
-
-```bash
-npm run compile
-```
-
-Watch:
-
-```bash
-npm run watch
-```
-
-## Diagnostics (On Save)
-
-Diagnostics are opt-in. Enable them in workspace/user settings:
+Diagnostics are opt-in. Enable them in workspace or user settings:
 
 ```json
 {
@@ -130,13 +89,71 @@ Diagnostics are opt-in. Enable them in workspace/user settings:
 }
 ```
 
-Run extension host:
+## Debugging
 
-1. Open `mantra-vscode` in VSCode.
-2. Press `F5`.
+Use the `Mantra: Debug Current File` launch configuration or define a launch
+configuration manually:
 
-## Notes
+```json
+{
+  "type": "mantra",
+  "request": "launch",
+  "name": "Mantra: Debug Current File",
+  "program": "${workspaceFolder}/bin/mantra",
+  "file": "${file}",
+  "cwd": "${workspaceFolder}",
+  "eventLog": "off"
+}
+```
 
-The concrete feature roadmap and architecture are documented in:
+## Development
 
-- `EXTENSION_SPEC.md`
+Install dependencies:
+
+```bash
+npm install
+```
+
+Build:
+
+```bash
+npm run compile
+```
+
+Package for VS Code:
+
+```bash
+npm run package
+```
+
+Run tests:
+
+```bash
+npm test
+```
+
+For Linux-based extension test runs, VS Code/Electron may need system
+libraries. On Ubuntu 24.04:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y libnspr4 libnss3 libasound2t64 libxkbfile1
+```
+
+## Status
+
+This extension is experimental and tracks the Mantra alpha runtime. Extension
+behavior may change as Mantra's language semantics, debugger protocol, and
+notebook server evolve.
+
+Known gaps:
+
+- No test explorer integration yet.
+- No asynchronous pause support yet.
+- No direct value editing in debugger views.
+- Notebook interrupt currently restarts the backing session.
+
+## License
+
+This extension is available under the Mozilla Public License 2.0. See
+[LICENSE](LICENSE).

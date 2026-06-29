@@ -3,7 +3,17 @@
   "displayName": "Mantra",
   "description": "VSCode tooling for the Mantra language",
   "version": "0.0.5",
-  "repository": "https://github.com/longknot/mantra-vscode.git",
+  "publisher": "longknot",
+  "license": "MPL-2.0",
+  "preview": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/longknot/mantra-vscode.git"
+  },
+  "homepage": "https://github.com/longknot/mantra-vscode#readme",
+  "bugs": {
+    "url": "https://github.com/longknot/mantra-vscode/issues"
+  },
   "engines": {
     "vscode": "^1.105.0"
   },

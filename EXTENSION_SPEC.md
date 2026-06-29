@@ -20,7 +20,7 @@ Out of scope for initial releases:
 ## 2. Product Name And IDs
 
 - Extension display name: `Mantra`
-- Extension id (publisher placeholder): `longknot.mantra-vscode`
+- Extension id: `longknot.mantra-vscode`
 - Language id: `mantra`
 - Debugger type id: `mantra`
 
